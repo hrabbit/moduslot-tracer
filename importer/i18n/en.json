@@ -1,0 +1,22 @@
+{
+  "importer.title": "Track Image Importer",
+  "importer.dock_title": "Track Image Importer",
+  "importer.tab.calibrate": "1. Image & Calibrate",
+  "importer.tab.fit": "2. Fit & Export",
+  "importer.tab.bom": "3. BOM",
+  "importer.action.open_image": "Open Track Image...",
+  "importer.action.extract": "Extract Track",
+  "importer.action.fit": "Fit Parts",
+  "importer.action.send_designer": "Send to Track Designer",
+  "importer.action.save_track": "Save Track JSON...",
+  "importer.action.export_bom_csv": "Export BOM (CSV)...",
+  "importer.action.export_bom_json": "Export BOM (JSON)...",
+  "importer.action.fit_view": "Fit to View",
+  "importer.tool.pan": "Pan / Inspect",
+  "importer.tool.perspective": "Perspective Quad",
+  "importer.tool.ruler": "Reference Ruler",
+  "importer.tool.brush": "Mask Brush",
+  "importer.tool.eraser": "Mask Eraser",
+  "importer.tool.centerline": "Edit Centerline",
+  "importer.prefs.title": "Track Image Importer Defaults"
+}

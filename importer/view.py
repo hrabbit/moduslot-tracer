@@ -1,0 +1,414 @@
+"""Primary workspace BaseView wiring ImporterCanvas, ImporterDock, toolbar, and menus."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from moduslot.core import paths
+from moduslot.modules.base import BaseEngine, BaseView
+from moduslot.services.event_bus import EventBus
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QActionGroup
+from PySide6.QtWidgets import QFileDialog, QMessageBox, QVBoxLayout, QWidget
+
+from importer.canvas import (
+    TOOL_BRUSH,
+    TOOL_CENTERLINE,
+    TOOL_ERASER,
+    TOOL_PAN,
+    TOOL_PERSPECTIVE,
+    TOOL_RULER,
+    ImporterCanvas,
+)
+from importer.dock import ImporterDock
+from importer.engine import ImporterEngine
+from importer.models import ExtractedTrack, PerspectiveQuad, SolveResult
+
+
+class ImporterView(BaseView):
+    """Workspace canvas and action coordinator for the Track Image Importer module."""
+
+    def __init__(
+        self,
+        engine: BaseEngine | None = None,
+        event_bus: EventBus | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(engine=engine, parent=parent)
+        self.setObjectName("ImporterView")
+        self._event_bus = event_bus
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        self.canvas = ImporterCanvas(self)
+        layout.addWidget(self.canvas, 1)
+
+        self.dock = ImporterDock()
+        self._build_actions()
+        self._wire_signals()
+        self.refresh_catalog_selectors()
+
+    @property
+    def importer_engine(self) -> ImporterEngine:
+        assert isinstance(self._engine, ImporterEngine)
+        return self._engine
+
+    def _build_actions(self) -> None:
+        self.action_open_image = QAction("Open Image...", self)
+        self.action_open_image.setShortcut("Ctrl+O")
+        self.action_open_image.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        self.action_open_image.triggered.connect(self.open_image_dialog)
+
+        self.action_save_track = QAction("Save Track JSON...", self)
+        self.action_save_track.setShortcut("Ctrl+S")
+        self.action_save_track.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        self.action_save_track.triggered.connect(self.save_track_dialog)
+
+        self.action_extract = QAction("Extract Track", self)
+        self.action_extract.triggered.connect(self.run_extract)
+
+        self.action_fit = QAction("Fit Parts", self)
+        self.action_fit.triggered.connect(self.run_fit)
+
+        self.action_send_designer = QAction("Send to Track Designer", self)
+        self.action_send_designer.triggered.connect(self.export_to_track_designer)
+
+        self.action_fit_view = QAction("Fit View", self)
+        self.action_fit_view.triggered.connect(self.canvas.zoom_to_fit)
+
+        # Mutually exclusive canvas tool group
+        self.tool_group = QActionGroup(self)
+        self.tool_group.setExclusive(True)
+
+        self.action_tool_pan = self._make_tool_action("Pan", TOOL_PAN, checked=True)
+        self.action_tool_perspective = self._make_tool_action("Perspective", TOOL_PERSPECTIVE)
+        self.action_tool_ruler = self._make_tool_action("Ruler", TOOL_RULER)
+        self.action_tool_brush = self._make_tool_action("Brush", TOOL_BRUSH)
+        self.action_tool_eraser = self._make_tool_action("Eraser", TOOL_ERASER)
+        self.action_tool_centerline = self._make_tool_action("Edit Line", TOOL_CENTERLINE)
+
+        # Layer visibility toggles
+        self.action_toggle_mask = QAction("Mask", self)
+        self.action_toggle_mask.setCheckable(True)
+        self.action_toggle_mask.setChecked(True)
+        self.action_toggle_mask.toggled.connect(
+            lambda checked: self.canvas.set_layer_visibility(mask=checked)
+        )
+
+        self.action_toggle_centerline = QAction("Centerline", self)
+        self.action_toggle_centerline.setCheckable(True)
+        self.action_toggle_centerline.setChecked(True)
+        self.action_toggle_centerline.toggled.connect(
+            lambda checked: self.canvas.set_layer_visibility(centerline=checked)
+        )
+
+        self.action_toggle_fitted = QAction("Parts", self)
+        self.action_toggle_fitted.setCheckable(True)
+        self.action_toggle_fitted.setChecked(True)
+        self.action_toggle_fitted.toggled.connect(
+            lambda checked: self.canvas.set_layer_visibility(fitted=checked)
+        )
+
+    def _make_tool_action(self, label: str, mode: str, *, checked: bool = False) -> QAction:
+        act = QAction(label, self)
+        act.setCheckable(True)
+        act.setChecked(checked)
+        act.triggered.connect(lambda _c=False, m=mode: self.canvas.set_tool_mode(m))
+        self.tool_group.addAction(act)
+        return act
+
+    def _wire_signals(self) -> None:
+        eng = self._engine
+        if isinstance(eng, ImporterEngine):
+            eng.extraction_ready.connect(self._on_extraction_ready)
+            eng.solve_ready.connect(self._on_solve_ready)
+            eng.busy_changed.connect(self.dock.set_busy)
+            eng.error_occurred.connect(self._on_engine_error)
+
+        self.dock.brand_changed.connect(self._on_brand_changed)
+        self.dock.system_changed.connect(self._on_system_changed)
+        self.dock.opacity_changed.connect(lambda val: self.canvas.set_image_opacity(val / 100.0))
+        self.dock.segmentation_changed.connect(self._on_segmentation_changed)
+        self.dock.calibration_changed.connect(self._on_calibration_changed)
+        self.dock.extract_requested.connect(self.run_extract)
+        self.dock.clear_perspective_requested.connect(self._on_clear_perspective)
+        self.dock.clear_touchup_requested.connect(self._on_clear_touchup)
+        self.dock.fit_requested.connect(self._on_fit_requested)
+        self.dock.send_to_designer_requested.connect(self.export_to_track_designer)
+        self.dock.save_track_requested.connect(self.save_track_dialog)
+        self.dock.export_bom_csv_requested.connect(lambda: self.export_bom_dialog("csv"))
+        self.dock.export_bom_json_requested.connect(lambda: self.export_bom_dialog("json"))
+
+        self.canvas.perspective_quad_changed.connect(self._on_perspective_quad_changed)
+        self.canvas.ruler_measured.connect(self._on_ruler_measured)
+        self.canvas.brush_applied.connect(self._on_brush_applied)
+        self.canvas.centerline_edited.connect(self._on_centerline_edited)
+
+    def refresh_catalog_selectors(self) -> None:
+        """Populate brand and track-system dropdowns from ``ImporterEngine.catalog``."""
+        if not isinstance(self._engine, ImporterEngine):
+            return
+        brands = self._engine.catalog.get_brands()
+        self.dock.populate_brands(brands, self._engine.brand_id)
+        systems = self._engine.catalog.get_systems(self._engine.brand_id)
+        self.dock.populate_systems(systems, self._engine.system_id)
+
+    def get_toolbar_actions(self) -> list[QAction]:
+        """Return ordered actions for the shell's top button bar."""
+        sep1 = QAction(self)
+        sep1.setSeparator(True)
+        sep2 = QAction(self)
+        sep2.setSeparator(True)
+        sep3 = QAction(self)
+        sep3.setSeparator(True)
+        return [
+            self.action_open_image,
+            sep1,
+            self.action_tool_pan,
+            self.action_tool_perspective,
+            self.action_tool_ruler,
+            self.action_tool_brush,
+            self.action_tool_eraser,
+            self.action_tool_centerline,
+            sep2,
+            self.action_toggle_mask,
+            self.action_toggle_centerline,
+            self.action_toggle_fitted,
+            self.action_fit_view,
+            sep3,
+            self.action_extract,
+            self.action_fit,
+            self.action_send_designer,
+        ]
+
+    def get_menu_actions(self) -> dict[str, list[QAction]]:
+        """Return contextual ``File`` and ``Tools`` menu actions."""
+        return {
+            "File": [
+                self.action_open_image,
+                self.action_save_track,
+            ],
+            "Tools": [
+                self.action_extract,
+                self.action_fit,
+                self.action_send_designer,
+            ],
+        }
+
+    # ------------------------------------------------------------------
+    # User Actions & Slots
+    # ------------------------------------------------------------------
+
+    def load_image_file(self, path: Path) -> bool:
+        """Load an overhead track image file into engine and canvas."""
+        if not isinstance(self._engine, ImporterEngine):
+            return False
+        try:
+            self._engine.load_image(path)
+        except Exception as exc:
+            self._emit_toast("Track Importer", f"Could not load image: {exc}", "error")
+            return False
+        if self._engine.raw_bgr is not None:
+            self.canvas.set_background_image(self._engine.raw_bgr)
+        self.dock.lbl_extract_info.setText(f"Loaded: {path.name}. Click Extract Track.")
+        return True
+
+    def open_image_dialog(self) -> bool:
+        """Prompt the user to pick a track image file."""
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Overhead Track Image",
+            "",
+            "Images (*.png *.jpg *.jpeg *.bmp *.webp);;All Files (*)",
+        )
+        if not file_path:
+            return False
+        return self.load_image_file(Path(file_path))
+
+    def run_extract(self) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.start_extract_async()
+
+    def run_fit(self) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.set_max_gap_mm(float(self.dock.gap_spin.value()))
+            self._engine.set_beam_width(int(self.dock.beam_spin.value()))
+            self._engine.start_solve_async()
+
+    def _on_fit_requested(self, gap_mm: float, beam_width: int) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.set_max_gap_mm(gap_mm)
+            self._engine.set_beam_width(beam_width)
+            self._engine.start_solve_async()
+
+    def _on_brand_changed(self, brand_id: str) -> None:
+        if not isinstance(self._engine, ImporterEngine):
+            return
+        systems = self._engine.catalog.get_systems(brand_id)
+        next_sys = str(systems[0]["system_id"]) if systems else self._engine.system_id
+        self._engine.set_track_system(brand_id, next_sys)
+        self.dock.populate_systems(systems, next_sys)
+
+    def _on_system_changed(self, system_id: str) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.set_track_system(self._engine.brand_id, system_id)
+
+    def _on_segmentation_changed(self, mode: str, offset: int, morph_k: int) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.segmentation.mode = mode
+            self._engine.segmentation.threshold_offset = offset
+            self._engine.segmentation.morph_kernel_px = morph_k
+
+    def _on_calibration_changed(self, mode: str, ruler_length_mm: float) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.calibration.mode = mode
+            self._engine.calibration.ruler_length_mm = ruler_length_mm
+
+    def _on_perspective_quad_changed(self, quad: PerspectiveQuad) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.set_perspective_quad(quad)
+            self._emit_toast(
+                "Track Importer",
+                "Perspective quad set. Click Extract Track to warp and segment.",
+                "info",
+            )
+
+    def _on_clear_perspective(self) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.set_perspective_quad(None)
+            if self._engine.raw_bgr is not None:
+                self.canvas.set_background_image(self._engine.raw_bgr)
+
+    def _on_clear_touchup(self) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.clear_touchup_masks()
+
+    def _on_ruler_measured(self, x0: float, y0: float, x1: float, y1: float) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.calibration.mode = "ruler"
+            self._engine.calibration.ruler_p1 = (x0, y0)
+            self._engine.calibration.ruler_p2 = (x1, y1)
+            idx = self.dock.cal_mode_combo.findData("ruler")
+            if idx >= 0:
+                self.dock.cal_mode_combo.setCurrentIndex(idx)
+
+    def _on_brush_applied(self, x: float, y: float, radius: int, erase: bool) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.apply_brush_stroke(x, y, radius, erase=erase)
+
+    def _on_centerline_edited(self, points_px: list[tuple[float, float]]) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.update_centerline_px(points_px)
+
+    def _on_extraction_ready(self, extracted: ExtractedTrack) -> None:
+        self.canvas.display_extracted(extracted)
+        self.dock.update_extraction_summary(extracted)
+
+    def _on_solve_ready(self, result: SolveResult) -> None:
+        self.canvas.display_solve_result(result)
+        self.dock.update_solve_result(result)
+        if result.success:
+            self.dock.tabs.setCurrentIndex(1)
+
+    def _on_engine_error(self, message: str) -> None:
+        self._emit_toast("Track Importer", message, "warning")
+
+    # ------------------------------------------------------------------
+    # Export & Track Designer Hand-Off
+    # ------------------------------------------------------------------
+
+    def export_to_track_designer(self) -> dict[str, Any] | None:
+        """Serialize fitted layout and emit ``EventBus.module_switch_requested``."""
+        if not isinstance(self._engine, ImporterEngine):
+            return None
+        payload = self._engine.export_handoff_payload()
+        if payload is None:
+            self._emit_toast(
+                "Track Importer",
+                "Fit catalog parts before sending to Track Designer.",
+                "warning",
+            )
+            return None
+        if self._event_bus is not None:
+            self._event_bus.module_switch_requested.emit("track_designer", payload)
+        self._engine.set_dirty(False)
+        return payload
+
+    def save_track_dialog(self) -> bool:
+        """Save the fitted track layout to ``~/.moduslot/documents/tracks/`` or chosen path."""
+        if not isinstance(self._engine, ImporterEngine) or self._engine.solve_result is None:
+            self._emit_toast("Track Importer", "Fit parts before saving a track.", "warning")
+            return False
+        default_dir = paths.get_tracks_dir()
+        default_dir.mkdir(parents=True, exist_ok=True)
+        stem = self._engine.image_path.stem if self._engine.image_path else "imported_track"
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save ModuSlot Track JSON",
+            str(default_dir / f"{stem}.json"),
+            "ModuSlot Track (*.json)",
+        )
+        if not file_path:
+            return False
+        self._engine.save_track(Path(file_path))
+        self._emit_toast("Track Importer", f"Saved track to {Path(file_path).name}", "success")
+        return True
+
+    def export_bom_dialog(self, fmt: str = "csv") -> bool:
+        """Prompt user to export the itemized Bill of Materials as CSV or JSON."""
+        if not isinstance(self._engine, ImporterEngine) or self._engine.solve_result is None:
+            return False
+        ext = "json" if fmt.lower() == "json" else "csv"
+        filt = "JSON (*.json)" if ext == "json" else "CSV (*.csv)"
+        default_dir = paths.get_exports_dir()
+        default_dir.mkdir(parents=True, exist_ok=True)
+        stem = self._engine.image_path.stem if self._engine.image_path else "imported_bom"
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            f"Export Bill of Materials ({ext.upper()})",
+            str(default_dir / f"{stem}_bom.{ext}"),
+            filt,
+        )
+        if not file_path:
+            return False
+        self._engine.export_bom(Path(file_path), fmt=ext)
+        self._emit_toast("Track Importer", f"Exported BOM to {Path(file_path).name}", "success")
+        return True
+
+    def _emit_toast(self, title: str, message: str, level: str) -> None:
+        if self._event_bus is not None:
+            self._event_bus.toast_requested.emit(title, message, level)
+
+    # ------------------------------------------------------------------
+    # Dirty State & Safe Shutdown
+    # ------------------------------------------------------------------
+
+    def is_dirty(self) -> bool:
+        if isinstance(self._engine, ImporterEngine):
+            return self._engine.is_dirty
+        return False
+
+    def prompt_save_dialog(self) -> bool:
+        """Prompt to save, discard, or cancel when unsaved fitted edits exist."""
+        if not self.is_dirty():
+            return True
+        reply = QMessageBox.question(
+            self,
+            "Unsaved Track Import",
+            "You have unsaved imported track changes. Save before closing?",
+            (
+                QMessageBox.StandardButton.Save
+                | QMessageBox.StandardButton.Discard
+                | QMessageBox.StandardButton.Cancel
+            ),
+            QMessageBox.StandardButton.Save,
+        )
+        if reply == QMessageBox.StandardButton.Cancel:
+            return False
+        if reply == QMessageBox.StandardButton.Save:
+            return self.save_track_dialog()
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.set_dirty(False)
+        return True

@@ -1,0 +1,497 @@
+"""Decoupled background engine for the Track Image Importer module (zero PySide6 widgets)."""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from moduslot.modules.base import BaseEngine
+from moduslot.services.event_bus import EventBus
+from PySide6.QtCore import QObject, QThread, Signal
+
+from importer.catalog_adapter import CatalogAdapter
+from importer.exporter import (
+    build_handoff_payload,
+    export_bom_csv,
+    export_bom_json,
+    save_track_json,
+)
+from importer.models import (
+    DEFAULT_BEAM_WIDTH,
+    DEFAULT_MAX_ANGLE_DEG,
+    DEFAULT_MAX_GAP_MM,
+    CalibrationConfig,
+    ExtractedTrack,
+    PerspectiveQuad,
+    SegmentationConfig,
+    SolveResult,
+)
+from importer.solver import fit_track_parts
+from importer.storage import ImportHistoryRepository
+from importer.vision import extract_track_from_image, load_image_bgr
+
+
+class _ImportWorker(QThread):
+    """Background QThread running either image extraction or discrete part fitting."""
+
+    extraction_done = Signal(object)
+    solve_done = Signal(object)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        task: str,
+        fn: Any,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._task = task
+        self._fn = fn
+        self._cancelled = threading.Event()
+
+    def cancel(self) -> None:
+        """Request cooperative cancellation."""
+        self._cancelled.set()
+
+    def is_cancelled(self) -> bool:
+        """Return True if cancellation was requested."""
+        return self._cancelled.is_set()
+
+    def run(self) -> None:
+        try:
+            result = self._fn(self.is_cancelled)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+            return
+        if self._cancelled.is_set():
+            return
+        if self._task == "extract":
+            self.extraction_done.emit(result)
+        else:
+            self.solve_done.emit(result)
+
+
+class ImporterEngine(BaseEngine):
+    """Background computational engine for image calibration, extraction, and part fitting."""
+
+    image_loaded = Signal(str, int, int)
+    extraction_ready = Signal(object)
+    solve_ready = Signal(object)
+    dirty_changed = Signal(bool)
+    busy_changed = Signal(bool)
+
+    def __init__(
+        self,
+        parts_engine: Any = None,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._catalog = CatalogAdapter(parts_engine=parts_engine)
+        self._history = ImportHistoryRepository()
+
+        self._brand_id: str = "scalextric"
+        self._system_id: str = "scalextric_sport_132"
+        self._image_path: Path | None = None
+        self._raw_bgr: np.ndarray | None = None
+        self._perspective_quad: PerspectiveQuad | None = None
+        self._calibration = CalibrationConfig()
+        self._segmentation = SegmentationConfig()
+        self._add_mask: np.ndarray | None = None
+        self._erase_mask: np.ndarray | None = None
+
+        self._max_gap_mm: float = DEFAULT_MAX_GAP_MM
+        self._max_angle_deg: float = DEFAULT_MAX_ANGLE_DEG
+        self._beam_width: int = DEFAULT_BEAM_WIDTH
+
+        self._extracted: ExtractedTrack | None = None
+        self._solve_result: SolveResult | None = None
+        self._dirty: bool = False
+        self._worker: _ImportWorker | None = None
+
+    def initialize(
+        self,
+        db_conn: sqlite3.Connection | None = None,
+        event_bus: EventBus | None = None,
+    ) -> None:
+        """Bind database connection and event bus."""
+        super().initialize(db_conn=db_conn, event_bus=event_bus)
+        self._history.set_connection(db_conn)
+
+    def teardown(self) -> None:
+        """Cancel active worker thread and release references."""
+        self.wait_for_worker(2000)
+        self._history.set_connection(None)
+        super().teardown()
+
+    @property
+    def catalog(self) -> CatalogAdapter:
+        """Return the ``CatalogAdapter``."""
+        return self._catalog
+
+    @property
+    def history(self) -> ImportHistoryRepository:
+        """Return the SQLite ``ImportHistoryRepository``."""
+        return self._history
+
+    def set_parts_engine(self, parts_engine: Any) -> None:
+        """Bind the live ``PartsManagerEngine``."""
+        self._catalog.set_parts_engine(parts_engine)
+
+    @property
+    def brand_id(self) -> str:
+        return self._brand_id
+
+    @property
+    def system_id(self) -> str:
+        return self._system_id
+
+    def set_track_system(self, brand_id: str, system_id: str) -> None:
+        if brand_id.strip():
+            self._brand_id = brand_id.strip()
+        if system_id.strip():
+            self._system_id = system_id.strip()
+
+    @property
+    def image_path(self) -> Path | None:
+        return self._image_path
+
+    @property
+    def raw_bgr(self) -> np.ndarray | None:
+        return self._raw_bgr
+
+    @property
+    def calibration(self) -> CalibrationConfig:
+        return self._calibration
+
+    @property
+    def segmentation(self) -> SegmentationConfig:
+        return self._segmentation
+
+    @property
+    def perspective_quad(self) -> PerspectiveQuad | None:
+        return self._perspective_quad
+
+    def set_perspective_quad(self, quad: PerspectiveQuad | None) -> None:
+        self._perspective_quad = quad
+        self._add_mask = None
+        self._erase_mask = None
+        if self._raw_bgr is not None:
+            self.set_dirty(True)
+
+    @property
+    def extracted(self) -> ExtractedTrack | None:
+        return self._extracted
+
+    @property
+    def solve_result(self) -> SolveResult | None:
+        return self._solve_result
+
+    @property
+    def max_gap_mm(self) -> float:
+        return self._max_gap_mm
+
+    def set_max_gap_mm(self, gap_mm: float) -> None:
+        self._max_gap_mm = max(1.0, float(gap_mm))
+
+    @property
+    def beam_width(self) -> int:
+        return self._beam_width
+
+    def set_beam_width(self, beam_width: int) -> None:
+        self._beam_width = max(4, min(64, int(beam_width)))
+
+    @property
+    def is_dirty(self) -> bool:
+        return self._dirty
+
+    def set_dirty(self, dirty: bool) -> None:
+        flag = bool(dirty)
+        if flag != self._dirty:
+            self._dirty = flag
+            self.dirty_changed.emit(flag)
+
+    def load_image(self, path: Path) -> tuple[int, int]:
+        """Load an overhead track image from disk and reset transient state."""
+        bgr = load_image_bgr(path)
+        self._image_path = path
+        self._raw_bgr = bgr
+        self._perspective_quad = None
+        self._add_mask = None
+        self._erase_mask = None
+        self._extracted = None
+        self._solve_result = None
+        self.set_dirty(False)
+        h, w = bgr.shape[:2]
+        self.image_loaded.emit(str(path), w, h)
+        return (w, h)
+
+    def load_image_array(self, bgr: np.ndarray, *, label: str = "<memory>") -> tuple[int, int]:
+        """Load an in-memory BGR array (useful for programmatic use and tests)."""
+        self._image_path = Path(label)
+        self._raw_bgr = bgr.copy()
+        self._perspective_quad = None
+        self._add_mask = None
+        self._erase_mask = None
+        self._extracted = None
+        self._solve_result = None
+        self.set_dirty(False)
+        h, w = bgr.shape[:2]
+        self.image_loaded.emit(label, w, h)
+        return (w, h)
+
+    def apply_brush_stroke(
+        self,
+        x_px: float,
+        y_px: float,
+        radius_px: int,
+        *,
+        erase: bool = False,
+    ) -> None:
+        """Paint onto the user touch-up add/erase mask in rectified image coordinates."""
+        if self._extracted is not None:
+            h, w = self._extracted.rectified_bgr.shape[:2]
+        elif self._raw_bgr is not None:
+            h, w = self._raw_bgr.shape[:2]
+        else:
+            return
+        if self._add_mask is None or self._add_mask.shape != (h, w):
+            self._add_mask = np.zeros((h, w), dtype=np.uint8)
+        if self._erase_mask is None or self._erase_mask.shape != (h, w):
+            self._erase_mask = np.zeros((h, w), dtype=np.uint8)
+
+        import cv2
+
+        center = (int(round(x_px)), int(round(y_px)))
+        r = max(2, int(radius_px))
+        if erase:
+            cv2.circle(self._erase_mask, center, r, 255, -1)
+            cv2.circle(self._add_mask, center, r, 0, -1)
+        else:
+            cv2.circle(self._add_mask, center, r, 255, -1)
+            cv2.circle(self._erase_mask, center, r, 0, -1)
+        self.set_dirty(True)
+
+    def clear_touchup_masks(self) -> None:
+        """Clear all user brush/eraser mask overrides."""
+        self._add_mask = None
+        self._erase_mask = None
+
+    def update_centerline_px(self, points_px: list[tuple[float, float]]) -> None:
+        """Replace extracted centerline waypoints after interactive editing."""
+        if self._extracted is None or len(points_px) < 4:
+            return
+        mm_per_px = self._extracted.mm_per_px
+        cx = sum(p[0] for p in points_px) / len(points_px)
+        cy = sum(p[1] for p in points_px) / len(points_px)
+        self._extracted.centerline_px = list(points_px)
+        self._extracted.centerline_mm = [
+            ((x - cx) * mm_per_px, (y - cy) * mm_per_px) for x, y in points_px
+        ]
+        self.set_dirty(True)
+
+    def extract_sync(self) -> ExtractedTrack:
+        """Synchronously run vision extraction on the currently loaded image."""
+        if self._raw_bgr is None:
+            msg = "No image loaded."
+            raise RuntimeError(msg)
+        roadbed_w = self._catalog.get_roadbed_width_mm(self._system_id)
+        extracted = extract_track_from_image(
+            self._raw_bgr,
+            system_roadbed_width_mm=roadbed_w,
+            perspective_quad=self._perspective_quad,
+            calibration=self._calibration,
+            segmentation=self._segmentation,
+            add_mask=self._add_mask,
+            erase_mask=self._erase_mask,
+        )
+        self._extracted = extracted
+        self._solve_result = None
+        self.set_dirty(True)
+        self.extraction_ready.emit(extracted)
+        return extracted
+
+    def solve_sync(self, cancel_check: Any = None) -> SolveResult:
+        """Synchronously run the discrete part-fitting solver on the extracted centerline."""
+        if self._extracted is None or not self._extracted.centerline_mm:
+            msg = "Extract a track centerline before fitting parts."
+            raise RuntimeError(msg)
+        parts = self._catalog.get_parts_for_system(self._system_id)
+        result = fit_track_parts(
+            self._extracted.centerline_mm,
+            parts,
+            brand_id=self._brand_id,
+            system_id=self._system_id,
+            is_closed=self._extracted.is_closed,
+            crossings=self._extracted.crossings,
+            max_gap_mm=self._max_gap_mm,
+            max_angle_deg=self._max_angle_deg,
+            beam_width=self._beam_width,
+            cancel_check=cancel_check,
+        )
+        self._solve_result = result
+        if result.success:
+            self.set_dirty(True)
+            self._history.record_import(
+                image_path=str(self._image_path or "<memory>"),
+                brand_id=self._brand_id,
+                system_id=self._system_id,
+                piece_count=len(result.pieces),
+                gap_mm=result.gap_mm,
+                mean_deviation_mm=result.mean_deviation_mm,
+                bridge_count=result.bridge_count,
+            )
+        self.solve_ready.emit(result)
+        return result
+
+    def start_extract_async(self) -> None:
+        """Run image extraction on a background ``QThread``."""
+        if self._raw_bgr is None:
+            self.error_occurred.emit("Load a track image first.")
+            return
+        self.wait_for_worker(1000)
+        bgr = self._raw_bgr.copy()
+        roadbed_w = self._catalog.get_roadbed_width_mm(self._system_id)
+        quad = self._perspective_quad
+        cal = self._calibration
+        seg = self._segmentation
+        add_m = self._add_mask.copy() if self._add_mask is not None else None
+        erase_m = self._erase_mask.copy() if self._erase_mask is not None else None
+
+        def _work(_is_cancelled: Any) -> ExtractedTrack:
+            return extract_track_from_image(
+                bgr,
+                system_roadbed_width_mm=roadbed_w,
+                perspective_quad=quad,
+                calibration=cal,
+                segmentation=seg,
+                add_mask=add_m,
+                erase_mask=erase_m,
+            )
+
+        worker = _ImportWorker("extract", _work, self)
+        worker.extraction_done.connect(self._on_worker_extraction_done)
+        worker.failed.connect(self._on_worker_failed)
+        worker.finished.connect(self._on_worker_finished)
+        self._worker = worker
+        self.busy_changed.emit(True)
+        worker.start()
+
+    def start_solve_async(self) -> None:
+        """Run part fitting on a background ``QThread``."""
+        if self._extracted is None or not self._extracted.centerline_mm:
+            self.error_occurred.emit("Extract a track centerline before fitting parts.")
+            return
+        self.wait_for_worker(1000)
+        centerline = list(self._extracted.centerline_mm)
+        is_closed = self._extracted.is_closed
+        crossings = list(self._extracted.crossings)
+        parts = self._catalog.get_parts_for_system(self._system_id)
+        brand_id = self._brand_id
+        system_id = self._system_id
+        max_gap = self._max_gap_mm
+        max_ang = self._max_angle_deg
+        bw = self._beam_width
+
+        def _work(is_cancelled: Any) -> SolveResult:
+            return fit_track_parts(
+                centerline,
+                parts,
+                brand_id=brand_id,
+                system_id=system_id,
+                is_closed=is_closed,
+                crossings=crossings,
+                max_gap_mm=max_gap,
+                max_angle_deg=max_ang,
+                beam_width=bw,
+                cancel_check=is_cancelled,
+            )
+
+        worker = _ImportWorker("solve", _work, self)
+        worker.solve_done.connect(self._on_worker_solve_done)
+        worker.failed.connect(self._on_worker_failed)
+        worker.finished.connect(self._on_worker_finished)
+        self._worker = worker
+        self.busy_changed.emit(True)
+        worker.start()
+
+    def _on_worker_extraction_done(self, extracted: ExtractedTrack) -> None:
+        self._extracted = extracted
+        self._solve_result = None
+        self.set_dirty(True)
+        self.extraction_ready.emit(extracted)
+
+    def _on_worker_solve_done(self, result: SolveResult) -> None:
+        self._solve_result = result
+        if result.success:
+            self.set_dirty(True)
+            self._history.record_import(
+                image_path=str(self._image_path or "<memory>"),
+                brand_id=self._brand_id,
+                system_id=self._system_id,
+                piece_count=len(result.pieces),
+                gap_mm=result.gap_mm,
+                mean_deviation_mm=result.mean_deviation_mm,
+                bridge_count=result.bridge_count,
+            )
+        self.solve_ready.emit(result)
+
+    def _on_worker_failed(self, msg: str) -> None:
+        self.error_occurred.emit(msg)
+
+    def _on_worker_finished(self) -> None:
+        self.busy_changed.emit(False)
+
+    def wait_for_worker(self, timeout_ms: int = 2000) -> bool:
+        """Cancel and wait for any active background worker thread to finish."""
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.cancel()
+            return self._worker.wait(timeout_ms)
+        return True
+
+    def save_track(self, path: Path, *, name: str | None = None) -> Path:
+        """Save the active ``SolveResult`` as a ModuSlot Track Designer JSON file."""
+        if self._solve_result is None or not self._solve_result.success:
+            msg = "No fitted track available to save."
+            raise RuntimeError(msg)
+        track_name = name or (self._image_path.stem if self._image_path else "Imported Track")
+        saved = save_track_json(
+            self._solve_result,
+            path,
+            name=track_name,
+            source_image=str(self._image_path) if self._image_path else None,
+        )
+        self.set_dirty(False)
+        if self._event_bus is not None:
+            self._event_bus.track_saved.emit(str(saved))
+        return saved
+
+    def export_handoff_payload(self, *, seed_path: Path | None = None) -> dict[str, Any] | None:
+        """Build a Track Designer hand-off payload from the active ``SolveResult``."""
+        if self._solve_result is None or not self._solve_result.success:
+            return None
+        track_name = self._image_path.stem if self._image_path else "Imported Track"
+        return build_handoff_payload(
+            self._solve_result,
+            name=track_name,
+            source_image=str(self._image_path) if self._image_path else None,
+            seed_path=seed_path,
+        )
+
+    def export_bom(self, path: Path, *, fmt: str = "csv") -> Path:
+        """Export the active ``SolveResult`` BOM as CSV or JSON."""
+        if self._solve_result is None or not self._solve_result.bom:
+            msg = "No Bill of Materials available to export."
+            raise RuntimeError(msg)
+        if fmt.lower() == "json":
+            track_name = self._image_path.stem if self._image_path else "Imported Track"
+            return export_bom_json(
+                self._solve_result.bom,
+                path,
+                brand_id=self._brand_id,
+                system_id=self._system_id,
+                track_name=track_name,
+            )
+        return export_bom_csv(self._solve_result.bom, path)

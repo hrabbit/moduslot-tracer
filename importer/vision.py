@@ -1,0 +1,718 @@
+"""Pure OpenCV + NumPy overhead track image segmentation and centerline extraction pipeline.
+
+This module has zero PySide6 widget dependencies and is safe to run on background threads.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import deque
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from importer.models import (
+    CAL_MODE_RULER,
+    SEG_MODE_ADAPTIVE,
+    SEG_MODE_AUTO_BG,
+    SEG_MODE_DARK_TRACK,
+    SEG_MODE_LIGHT_TRACK,
+    SEG_MODE_ROADBED_GRAY,
+    CalibrationConfig,
+    CrossingPoint,
+    ExtractedTrack,
+    PerspectiveQuad,
+    SegmentationConfig,
+)
+
+_NEIGHBOR_OFFSETS: tuple[tuple[int, int], ...] = (
+    (-1, -1),
+    (-1, 0),
+    (-1, 1),
+    (0, -1),
+    (0, 1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
+)
+
+
+def load_image_bgr(path: Path) -> np.ndarray:
+    """Load an image file as a 3-channel BGR ``uint8`` array, compositing alpha onto white."""
+    raw = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+    if raw is None:
+        msg = f"Failed to load image: {path}"
+        raise ValueError(msg)
+    if raw.ndim == 2:
+        return cv2.cvtColor(raw, cv2.COLOR_GRAY2BGR)
+    if raw.shape[2] == 4:
+        alpha = raw[:, :, 3:4].astype(np.float32) / 255.0
+        bgr = raw[:, :, :3].astype(np.float32)
+        white = np.full_like(bgr, 255.0)
+        composited = bgr * alpha + white * (1.0 - alpha)
+        return np.clip(composited, 0, 255).astype(np.uint8)
+    return raw[:, :, :3].copy()
+
+
+def apply_perspective_warp(bgr: np.ndarray, quad: PerspectiveQuad) -> np.ndarray:
+    """Warp the quadrilateral region ``quad`` into a top-down rectangular image."""
+    tl, tr, br, bl = quad.corners
+    src = np.array([tl, tr, br, bl], dtype=np.float32)
+
+    width_top = math.hypot(tr[0] - tl[0], tr[1] - tl[1])
+    width_bot = math.hypot(br[0] - bl[0], br[1] - bl[1])
+    height_left = math.hypot(bl[0] - tl[0], bl[1] - tl[1])
+    height_right = math.hypot(br[0] - tr[0], br[1] - tr[1])
+
+    dst_w = max(32, int(round(max(width_top, width_bot))))
+    dst_h = max(32, int(round(max(height_left, height_right))))
+
+    dst = np.array(
+        [[0.0, 0.0], [dst_w - 1.0, 0.0], [dst_w - 1.0, dst_h - 1.0], [0.0, dst_h - 1.0]],
+        dtype=np.float32,
+    )
+    matrix = cv2.getPerspectiveTransform(src, dst)
+    return cv2.warpPerspective(bgr, matrix, (dst_w, dst_h), flags=cv2.INTER_LINEAR)
+
+
+def _sample_border_lab(lab: np.ndarray, margin: int = 4) -> np.ndarray:
+    """Return the median CIE Lab color along the outer image border."""
+    h, w = lab.shape[:2]
+    m = max(1, min(margin, h // 8, w // 8))
+    samples = np.concatenate(
+        [
+            lab[:m, :, :].reshape(-1, 3),
+            lab[h - m :, :, :].reshape(-1, 3),
+            lab[:, :m, :].reshape(-1, 3),
+            lab[:, w - m :, :].reshape(-1, 3),
+        ],
+        axis=0,
+    )
+    return np.median(samples.astype(np.float32), axis=0)
+
+
+def segment_track(
+    bgr: np.ndarray,
+    config: SegmentationConfig | None = None,
+    *,
+    add_mask: np.ndarray | None = None,
+    erase_mask: np.ndarray | None = None,
+) -> np.ndarray:
+    """Segment the slot car track surface into a clean binary ``uint8`` mask (0 or 255)."""
+    cfg = config if config is not None else SegmentationConfig()
+    h, w = bgr.shape[:2]
+    mode = cfg.mode.strip().lower()
+
+    if mode == SEG_MODE_AUTO_BG:
+        lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+        bg_lab = _sample_border_lab(lab)
+        dist = np.linalg.norm(lab - bg_lab[None, None, :], axis=2)
+        max_dist = float(dist.max())
+        if max_dist > 1e-3:
+            dist_u8 = np.clip((dist / max_dist) * 255.0, 0, 255).astype(np.uint8)
+        else:
+            dist_u8 = np.zeros((h, w), dtype=np.uint8)
+        otsu_val, _ = cv2.threshold(dist_u8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        thresh = max(5, min(250, int(round(otsu_val)) + cfg.threshold_offset))
+        raw_mask = np.where(dist_u8 >= thresh, np.uint8(255), np.uint8(0))
+    elif mode == SEG_MODE_ROADBED_GRAY:
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+        sat = hsv[:, :, 1]
+        val = hsv[:, :, 2]
+        max_val = max(40, min(240, 175 + cfg.threshold_offset))
+        raw_mask = np.where(
+            (sat <= 65) & (val >= 15) & (val <= max_val),
+            np.uint8(255),
+            np.uint8(0),
+        )
+    elif mode == SEG_MODE_DARK_TRACK:
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        otsu_val, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        thresh = max(5, min(250, int(round(otsu_val)) - cfg.threshold_offset))
+        raw_mask = np.where(gray <= thresh, np.uint8(255), np.uint8(0))
+    elif mode == SEG_MODE_LIGHT_TRACK:
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        otsu_val, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        thresh = max(5, min(250, int(round(otsu_val)) + cfg.threshold_offset))
+        raw_mask = np.where(gray >= thresh, np.uint8(255), np.uint8(0))
+    elif mode == SEG_MODE_ADAPTIVE:
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        block = max(15, (min(h, w) // 16) | 1)
+        raw_mask = cv2.adaptiveThreshold(
+            gray,
+            255,
+            cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+            cv2.THRESH_BINARY_INV,
+            block,
+            5 + cfg.threshold_offset * 0.25,
+        )
+    else:
+        msg = f"Unsupported segmentation mode: {cfg.mode}"
+        raise ValueError(msg)
+
+    k = max(3, int(cfg.morph_kernel_px) | 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    cleaned = cv2.morphologyEx(raw_mask, cv2.MORPH_CLOSE, kernel)
+    cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, kernel)
+
+    if add_mask is not None and add_mask.shape[:2] == (h, w):
+        cleaned = np.where(add_mask > 0, np.uint8(255), cleaned)
+    if erase_mask is not None and erase_mask.shape[:2] == (h, w):
+        cleaned = np.where(erase_mask > 0, np.uint8(0), cleaned)
+
+    # Keep the largest connected component (filters out legends, text, and stray specks)
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(cleaned, connectivity=8)
+    if num_labels <= 1:
+        return np.zeros((h, w), dtype=np.uint8)
+
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    largest_idx = int(np.argmax(areas)) + 1
+    min_pixels = max(25, int(h * w * cfg.min_area_ratio))
+    if int(stats[largest_idx, cv2.CC_STAT_AREA]) < min_pixels:
+        return np.zeros((h, w), dtype=np.uint8)
+
+    result = np.where(labels == largest_idx, np.uint8(255), np.uint8(0))
+    # Fill tiny internal pinholes (slot rails / logos) without closing track loops
+    hole_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(3, k), max(3, k)))
+    result = cv2.morphologyEx(result, cv2.MORPH_CLOSE, hole_kernel)
+    return result
+
+
+def skeletonize_mask(mask: np.ndarray, *, max_dim: int = 720) -> np.ndarray:
+    """Compute a 1-pixel-wide topological skeleton using vectorized Zhang-Suen thinning."""
+    h, w = mask.shape[:2]
+    scale = 1.0
+    if max(h, w) > max_dim:
+        scale = max_dim / float(max(h, w))
+        work = cv2.resize(
+            mask,
+            (max(8, int(round(w * scale))), max(8, int(round(h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+        img = (work >= 128).astype(np.uint8)
+    else:
+        img = (mask >= 128).astype(np.uint8)
+
+    # Pad by 1 pixel to simplify 3x3 neighborhood slicing
+    padded = np.pad(img, 1, mode="constant", constant_values=0)
+
+    for _ in range(512):
+        changed = False
+        for step in (0, 1):
+            p2 = padded[:-2, 1:-1]
+            p3 = padded[:-2, 2:]
+            p4 = padded[1:-1, 2:]
+            p5 = padded[2:, 2:]
+            p6 = padded[2:, 1:-1]
+            p7 = padded[2:, :-2]
+            p8 = padded[1:-1, :-2]
+            p9 = padded[:-2, :-2]
+            p1 = padded[1:-1, 1:-1]
+
+            neighbors = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9
+            transitions = (
+                ((p2 == 0) & (p3 == 1)).astype(np.uint8)
+                + ((p3 == 0) & (p4 == 1)).astype(np.uint8)
+                + ((p4 == 0) & (p5 == 1)).astype(np.uint8)
+                + ((p5 == 0) & (p6 == 1)).astype(np.uint8)
+                + ((p6 == 0) & (p7 == 1)).astype(np.uint8)
+                + ((p7 == 0) & (p8 == 1)).astype(np.uint8)
+                + ((p8 == 0) & (p9 == 1)).astype(np.uint8)
+                + ((p9 == 0) & (p2 == 1)).astype(np.uint8)
+            )
+            if step == 0:
+                cond3 = (p2 * p4 * p6) == 0
+                cond4 = (p4 * p6 * p8) == 0
+            else:
+                cond3 = (p2 * p4 * p8) == 0
+                cond4 = (p2 * p6 * p8) == 0
+
+            remove = (p1 == 1) & (neighbors >= 2) & (neighbors <= 6) & (transitions == 1) & cond3
+            remove &= cond4
+            if np.any(remove):
+                padded[1:-1, 1:-1][remove] = 0
+                changed = True
+        if not changed:
+            break
+
+    skel_small = (padded[1:-1, 1:-1] * 255).astype(np.uint8)
+    if scale >= 1.0:
+        return skel_small
+    # Map thinned pixels back to full-res coordinates cleanly
+    ys, xs = np.nonzero(skel_small)
+    full = np.zeros((h, w), dtype=np.uint8)
+    if len(xs) > 0:
+        inv = 1.0 / scale
+        fx = np.clip(np.round(xs * inv).astype(np.int32), 0, w - 1)
+        fy = np.clip(np.round(ys * inv).astype(np.int32), 0, h - 1)
+        full[fy, fx] = 255
+    return full
+
+
+def estimate_track_width_px(mask: np.ndarray, skeleton: np.ndarray) -> float:
+    """Estimate median track roadbed width in pixels using distance transform along skeleton."""
+    if not np.any(mask > 0):
+        return 0.0
+    dist = cv2.distanceTransform((mask > 0).astype(np.uint8), cv2.DIST_L2, 5)
+    vals = dist[skeleton > 0]
+    if vals.size == 0:
+        vals = dist[mask > 0]
+    if vals.size == 0:
+        return 0.0
+    # Exclude top 15% widest samples (bridge overlaps / wide aprons)
+    cutoff = float(np.percentile(vals, 85))
+    trimmed = vals[vals <= cutoff]
+    median_r = float(np.median(trimmed)) if trimmed.size > 0 else float(np.median(vals))
+    return max(2.0, 2.0 * median_r)
+
+
+def compute_mm_per_px(
+    calibration: CalibrationConfig,
+    estimated_width_px: float,
+    system_roadbed_width_mm: float,
+) -> float:
+    """Compute millimeters-per-pixel from either Reference Ruler or Auto Track Width."""
+    if calibration.manual_mm_per_px is not None and calibration.manual_mm_per_px > 0.0:
+        return float(calibration.manual_mm_per_px)
+    if (
+        calibration.mode == CAL_MODE_RULER
+        and calibration.ruler_p1 is not None
+        and calibration.ruler_p2 is not None
+        and calibration.ruler_length_mm > 0.0
+    ):
+        px_dist = math.hypot(
+            calibration.ruler_p2[0] - calibration.ruler_p1[0],
+            calibration.ruler_p2[1] - calibration.ruler_p1[1],
+        )
+        if px_dist > 1e-3:
+            return float(calibration.ruler_length_mm) / px_dist
+    if estimated_width_px > 1.0:
+        return float(system_roadbed_width_mm) / estimated_width_px
+    return 1.0
+
+
+def _skeleton_neighbors(
+    pixel: tuple[int, int],
+    pixel_set: set[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    y, x = pixel
+    return [(y + dy, x + dx) for dy, dx in _NEIGHBOR_OFFSETS if (y + dy, x + dx) in pixel_set]
+
+
+def _polyline_len(pts: list[tuple[float, float]]) -> float:
+    return sum(
+        math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+        for i in range(len(pts) - 1)
+    )
+
+
+def _unit_tangent(pts: list[tuple[float, float]], from_start: bool) -> tuple[float, float]:
+    """Compute outward unit tangent along ``pts`` from start or end (over up to 12 pts)."""
+    if len(pts) < 2:
+        return (1.0, 0.0)
+    span = min(len(pts) - 1, 12)
+    if from_start:
+        dx = pts[span][0] - pts[0][0]
+        dy = pts[span][1] - pts[0][1]
+    else:
+        dx = pts[-1 - span][0] - pts[-1][0]
+        dy = pts[-1 - span][1] - pts[-1][1]
+    mag = math.hypot(dx, dy)
+    if mag < 1e-9:
+        return (1.0, 0.0)
+    return (dx / mag, dy / mag)
+
+
+def _smooth_polyline(
+    pts: list[tuple[float, float]],
+    window: int,
+    is_closed: bool,
+) -> list[tuple[float, float]]:
+    """Apply a centered moving-average filter preserving closed-loop continuity."""
+    n = len(pts)
+    if n < 5 or window < 3:
+        return list(pts)
+    half = window // 2
+    out: list[tuple[float, float]] = []
+    for i in range(n):
+        sx = 0.0
+        sy = 0.0
+        count = 0
+        for d in range(-half, half + 1):
+            idx = i + d
+            if is_closed:
+                idx %= n
+            elif idx < 0 or idx >= n:
+                continue
+            sx += pts[idx][0]
+            sy += pts[idx][1]
+            count += 1
+        out.append((sx / count, sy / count))
+    return out
+
+
+def _resample_polyline(
+    pts: list[tuple[float, float]],
+    step: float,
+    is_closed: bool,
+) -> list[tuple[float, float]]:
+    """Uniformly resample a polyline to approximately ``step`` spacing."""
+    if len(pts) < 2 or step <= 0.0:
+        return list(pts)
+    ring = list(pts) + ([pts[0]] if is_closed else [])
+    cum = [0.0]
+    for i in range(len(ring) - 1):
+        cum.append(cum[-1] + math.hypot(ring[i + 1][0] - ring[i][0], ring[i + 1][1] - ring[i][1]))
+    total = cum[-1]
+    if total < step:
+        return list(pts)
+
+    n_samples = max(8, int(round(total / step)))
+    out: list[tuple[float, float]] = []
+    seg_idx = 0
+    for k in range(n_samples):
+        target = (total * k) / (n_samples if is_closed else max(1, n_samples - 1))
+        while seg_idx < len(cum) - 2 and cum[seg_idx + 1] < target:
+            seg_idx += 1
+        seg_len = cum[seg_idx + 1] - cum[seg_idx]
+        t = (target - cum[seg_idx]) / seg_len if seg_len > 1e-9 else 0.0
+        x0, y0 = ring[seg_idx]
+        x1, y1 = ring[seg_idx + 1]
+        out.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))
+    return out
+
+
+def trace_centerline_from_skeleton(
+    skeleton: np.ndarray,
+    *,
+    estimated_width_px: float = 20.0,
+    smooth_window: int = 7,
+) -> tuple[list[tuple[float, float]], bool, list[tuple[float, float]]]:
+    """Trace an ordered centerline polyline (x, y) and crossing points from a 1px skeleton.
+
+    Handles both simple closed loops and figure-8 / overpass crossings via degree-4
+    tangent-continuity branch pairing.
+    """
+    ys, xs = np.nonzero(skeleton > 0)
+    if len(xs) < 6:
+        return [], False, []
+
+    pixel_set = {(int(y), int(x)) for y, x in zip(ys, xs, strict=False)}
+    degrees = {p: len(_skeleton_neighbors(p, pixel_set)) for p in pixel_set}
+
+    # Fast path: pure simple loop (all pixels have degree 2)
+    if all(d == 2 for d in degrees.values()):
+        start = min(pixel_set)
+        ordered = [start]
+        visited = {start}
+        curr = start
+        while True:
+            nbrs = [n for n in _skeleton_neighbors(curr, pixel_set) if n not in visited]
+            if not nbrs:
+                break
+            curr = nbrs[0]
+            visited.add(curr)
+            ordered.append(curr)
+        pts = [(float(x), float(y)) for y, x in ordered]
+        pts = _resample_polyline(pts, step=max(2.0, estimated_width_px * 0.2), is_closed=True)
+        pts = _smooth_polyline(pts, smooth_window, is_closed=True)
+        return pts, True, []
+
+    # Cluster junction pixels (degree >= 3) within a small merge radius so twin
+    # T-junctions at a bridge crossing merge into a single 4-way crossing node.
+    junction_pixels = {p for p, d in degrees.items() if d >= 3}
+    merge_radius = max(3, int(round(estimated_width_px * 0.45)))
+    node_id_of: dict[tuple[int, int], int] = {}
+    node_centroids: dict[int, tuple[float, float]] = {}
+    next_node_id = 0
+
+    remaining_j = set(junction_pixels)
+    while remaining_j:
+        seed = next(iter(remaining_j))
+        cluster: list[tuple[int, int]] = []
+        queue = deque([seed])
+        remaining_j.remove(seed)
+        while queue:
+            cur = queue.popleft()
+            cluster.append(cur)
+            cy, cx = cur
+            to_add = [
+                other
+                for other in remaining_j
+                if abs(other[0] - cy) <= merge_radius and abs(other[1] - cx) <= merge_radius
+            ]
+            for other in to_add:
+                remaining_j.remove(other)
+                queue.append(other)
+        nid = next_node_id
+        next_node_id += 1
+        for pix in cluster:
+            node_id_of[pix] = nid
+        mean_x = sum(p[1] for p in cluster) / len(cluster)
+        mean_y = sum(p[0] for p in cluster) / len(cluster)
+        node_centroids[nid] = (mean_x, mean_y)
+
+    # Also register degree-1 endpoints as graph nodes
+    for p, d in degrees.items():
+        if d == 1 and p not in node_id_of:
+            nid = next_node_id
+            next_node_id += 1
+            node_id_of[p] = nid
+            node_centroids[nid] = (float(p[1]), float(p[0]))
+
+    # Absorb any short pixels strictly inside a junction cluster's merge ball
+    cluster_members: dict[int, set[tuple[int, int]]] = {}
+    for pix, nid in node_id_of.items():
+        cluster_members.setdefault(nid, set()).add(pix)
+
+    # Extract edges (chains of non-node pixels connecting two nodes)
+    # Each edge: (edge_id, u_node, v_node, [(x, y), ...])
+    edges: dict[int, tuple[int, int, list[tuple[float, float]]]] = {}
+    visited_non_node: set[tuple[int, int]] = set()
+    next_edge_id = 0
+
+    for nid, members in cluster_members.items():
+        for mpix in members:
+            for nbr in _skeleton_neighbors(mpix, pixel_set):
+                if nbr in node_id_of or nbr in visited_non_node:
+                    continue
+                chain_pix = [nbr]
+                visited_non_node.add(nbr)
+                prev = mpix
+                curr = nbr
+                end_nid: int | None = None
+                while True:
+                    next_candidates = [n for n in _skeleton_neighbors(curr, pixel_set) if n != prev]
+                    hit_node = [n for n in next_candidates if n in node_id_of]
+                    if hit_node:
+                        end_nid = node_id_of[hit_node[0]]
+                        break
+                    unvisited = [n for n in next_candidates if n not in visited_non_node]
+                    if not unvisited:
+                        break
+                    nxt = unvisited[0]
+                    visited_non_node.add(nxt)
+                    chain_pix.append(nxt)
+                    prev, curr = curr, nxt
+
+                if end_nid is None:
+                    # Reached a dead-end pixel not previously marked
+                    end_nid = next_node_id
+                    next_node_id += 1
+                    node_centroids[end_nid] = (float(curr[1]), float(curr[0]))
+
+                # Skip tiny intra-cluster self-loops
+                pts = (
+                    [node_centroids[nid]]
+                    + [(float(x), float(y)) for y, x in chain_pix]
+                    + [node_centroids[end_nid]]
+                )
+                if end_nid == nid and _polyline_len(pts) < max(10.0, estimated_width_px * 1.2):
+                    continue
+                edges[next_edge_id] = (nid, end_nid, pts)
+                next_edge_id += 1
+
+    # Prune dead-end spurs iteratively
+    spur_thresh = max(12.0, estimated_width_px * 1.1)
+    for _ in range(16):
+        incident: dict[int, list[int]] = {}
+        for eid, (u, v, _pts) in edges.items():
+            incident.setdefault(u, []).append(eid)
+            if v != u:
+                incident.setdefault(v, []).append(eid)
+        to_remove: list[int] = []
+        for eid, (u, v, pts) in edges.items():
+            u_deg = len(incident.get(u, []))
+            v_deg = len(incident.get(v, []))
+            if (u_deg == 1 or v_deg == 1) and _polyline_len(pts) < spur_thresh:
+                to_remove.append(eid)
+        if not to_remove:
+            break
+        for eid in to_remove:
+            edges.pop(eid, None)
+
+    if not edges:
+        # Fallback: trace longest simple pixel walk
+        ordered_xy = [(float(x), float(y)) for y, x in sorted(pixel_set)]
+        return ordered_xy, False, []
+
+    # Build incident map: node_id -> list of (edge_id, is_start_end_of_edge)
+    # where is_start=True means the edge leaves node_id from its start (u == node_id).
+    incident_ends: dict[int, list[tuple[int, bool]]] = {}
+    for eid, (u, v, _pts) in edges.items():
+        incident_ends.setdefault(u, []).append((eid, True))
+        incident_ends.setdefault(v, []).append((eid, False))
+
+    # Pair incident ends at every junction by tangent continuity (opposite directions)
+    pairings: dict[tuple[int, bool], tuple[int, bool]] = {}
+    crossings_px: list[tuple[float, float]] = []
+
+    for nid, ends in incident_ends.items():
+        if len(ends) == 2:
+            a, b = ends
+            pairings[a] = b
+            pairings[b] = a
+        elif len(ends) >= 4:
+            crossings_px.append(node_centroids[nid])
+            tangents = {end: _unit_tangent(edges[end[0]][2], from_start=end[1]) for end in ends}
+            unpaired = list(ends)
+            while len(unpaired) >= 2:
+                best_pair: tuple[tuple[int, bool], tuple[int, bool]] | None = None
+                best_dot = 2.0
+                for i in range(len(unpaired)):
+                    for j in range(i + 1, len(unpaired)):
+                        ea, eb = unpaired[i], unpaired[j]
+                        if ea[0] == eb[0]:
+                            continue
+                        ta, tb = tangents[ea], tangents[eb]
+                        dot = ta[0] * tb[0] + ta[1] * tb[1]
+                        if dot < best_dot:
+                            best_dot = dot
+                            best_pair = (ea, eb)
+                if best_pair is None:
+                    break
+                ea, eb = best_pair
+                pairings[ea] = eb
+                pairings[eb] = ea
+                unpaired.remove(ea)
+                unpaired.remove(eb)
+        elif len(ends) == 3:
+            # Pair the two most colinear branches (e.g. remaining T-junction)
+            tangents = {end: _unit_tangent(edges[end[0]][2], from_start=end[1]) for end in ends}
+            best_pair = (ends[0], ends[1])
+            best_dot = 2.0
+            for i in range(3):
+                for j in range(i + 1, 3):
+                    ta, tb = tangents[ends[i]], tangents[ends[j]]
+                    dot = ta[0] * tb[0] + ta[1] * tb[1]
+                    if dot < best_dot:
+                        best_dot = dot
+                        best_pair = (ends[i], ends[j])
+            pairings[best_pair[0]] = best_pair[1]
+            pairings[best_pair[1]] = best_pair[0]
+
+    # Walk chains following pairings to find the longest closed loop (or open path)
+    visited_edges: set[int] = set()
+    best_loop: list[tuple[float, float]] = []
+    best_closed = False
+    best_len = -1.0
+
+    for start_eid in edges:
+        if start_eid in visited_edges:
+            continue
+        chain_pts: list[tuple[float, float]] = []
+        curr_eid = start_eid
+        from_start = True
+        local_visited: set[int] = set()
+        closed = False
+
+        while curr_eid not in local_visited:
+            local_visited.add(curr_eid)
+            visited_edges.add(curr_eid)
+            _u, _v, pts = edges[curr_eid]
+            ordered_seg = pts if from_start else list(reversed(pts))
+            if chain_pts:
+                chain_pts.extend(ordered_seg[1:])
+            else:
+                chain_pts.extend(ordered_seg)
+
+            exit_end = (curr_eid, not from_start)
+            nxt = pairings.get(exit_end)
+            if nxt is None:
+                break
+            nxt_eid, nxt_is_start = nxt
+            if nxt_eid == start_eid and nxt_is_start:
+                closed = True
+                break
+            curr_eid = nxt_eid
+            from_start = nxt_is_start
+
+        length = _polyline_len(chain_pts)
+        if (closed and not best_closed) or (closed == best_closed and length > best_len):
+            best_loop = chain_pts
+            best_closed = closed
+            best_len = length
+
+    if len(best_loop) >= 4:
+        best_loop = _resample_polyline(
+            best_loop,
+            step=max(2.0, estimated_width_px * 0.2),
+            is_closed=best_closed,
+        )
+        best_loop = _smooth_polyline(best_loop, smooth_window, is_closed=best_closed)
+
+    return best_loop, best_closed, crossings_px
+
+
+def extract_track_from_image(
+    bgr: np.ndarray,
+    *,
+    system_roadbed_width_mm: float = 156.0,
+    perspective_quad: PerspectiveQuad | None = None,
+    calibration: CalibrationConfig | None = None,
+    segmentation: SegmentationConfig | None = None,
+    add_mask: np.ndarray | None = None,
+    erase_mask: np.ndarray | None = None,
+) -> ExtractedTrack:
+    """Run the complete overhead-image-to-centerline vision pipeline."""
+    cal = calibration if calibration is not None else CalibrationConfig()
+    seg = segmentation if segmentation is not None else SegmentationConfig()
+
+    rectified = apply_perspective_warp(bgr, perspective_quad) if perspective_quad else bgr.copy()
+    mask = segment_track(rectified, seg, add_mask=add_mask, erase_mask=erase_mask)
+    skeleton = skeletonize_mask(mask)
+    width_px = estimate_track_width_px(mask, skeleton)
+    mm_per_px = compute_mm_per_px(cal, width_px, system_roadbed_width_mm)
+
+    centerline_px, is_closed, crossings_px = trace_centerline_from_skeleton(
+        skeleton,
+        estimated_width_px=max(8.0, width_px),
+        smooth_window=seg.smooth_window,
+    )
+
+    warnings: list[str] = []
+    if not centerline_px:
+        warnings.append("No track centerline detected. Try another segmentation mode or brush.")
+        return ExtractedTrack(
+            rectified_bgr=rectified,
+            mask=mask,
+            skeleton=skeleton,
+            centerline_px=[],
+            centerline_mm=[],
+            estimated_width_px=width_px,
+            mm_per_px=mm_per_px,
+            is_closed=False,
+            crossings=[],
+            warnings=warnings,
+        )
+
+    cx = sum(p[0] for p in centerline_px) / len(centerline_px)
+    cy = sum(p[1] for p in centerline_px) / len(centerline_px)
+    centerline_mm = [((x - cx) * mm_per_px, (y - cy) * mm_per_px) for x, y in centerline_px]
+    crossings = [
+        CrossingPoint(
+            x_mm=(x - cx) * mm_per_px,
+            y_mm=(y - cy) * mm_per_px,
+            x_px=x,
+            y_px=y,
+        )
+        for x, y in crossings_px
+    ]
+    if not is_closed:
+        warnings.append(
+            "Extracted centerline is not a closed loop; use Mask Brush or Edit Line to close gaps."
+        )
+
+    return ExtractedTrack(
+        rectified_bgr=rectified,
+        mask=mask,
+        skeleton=skeleton,
+        centerline_px=centerline_px,
+        centerline_mm=centerline_mm,
+        estimated_width_px=width_px,
+        mm_per_px=mm_per_px,
+        is_closed=is_closed,
+        crossings=crossings,
+        warnings=warnings,
+    )

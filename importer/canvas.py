@@ -1,0 +1,441 @@
+"""Interactive QGraphicsView canvas for track image calibration, touch-up, and fit preview."""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QImage,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QPolygonF,
+    QWheelEvent,
+)
+from PySide6.QtWidgets import (
+    QGraphicsEllipseItem,
+    QGraphicsItemGroup,
+    QGraphicsLineItem,
+    QGraphicsPathItem,
+    QGraphicsPixmapItem,
+    QGraphicsPolygonItem,
+    QGraphicsScene,
+    QGraphicsSimpleTextItem,
+    QGraphicsView,
+    QWidget,
+)
+
+from importer.models import ExtractedTrack, PerspectiveQuad, SolveResult
+
+TOOL_PAN = "pan"
+TOOL_PERSPECTIVE = "perspective"
+TOOL_RULER = "ruler"
+TOOL_BRUSH = "brush"
+TOOL_ERASER = "eraser"
+TOOL_CENTERLINE = "centerline"
+
+
+def bgr_to_pixmap(bgr: np.ndarray) -> QPixmap:
+    """Convert an OpenCV BGR ``uint8`` image to a ``QPixmap`` safely."""
+    rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    h, w, ch = rgb.shape
+    bytes_per_line = ch * w
+    qimg = QImage(rgb.data, w, h, bytes_per_line, QImage.Format.Format_RGB888).copy()
+    return QPixmap.fromImage(qimg)
+
+
+def mask_to_overlay_pixmap(mask: np.ndarray) -> QPixmap:
+    """Convert a binary ``uint8`` mask into a semi-transparent RGBA overlay ``QPixmap``."""
+    h, w = mask.shape[:2]
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    active = mask > 0
+    rgba[active, 0] = 34
+    rgba[active, 1] = 197
+    rgba[active, 2] = 94
+    rgba[active, 3] = 105
+    qimg = QImage(rgba.data, w, h, w * 4, QImage.Format.Format_RGBA8888).copy()
+    return QPixmap.fromImage(qimg)
+
+
+class ImporterCanvas(QGraphicsView):
+    """Layered interactive canvas rendering overhead image, mask, centerline, and fitted parts."""
+
+    perspective_quad_changed = Signal(object)
+    ruler_measured = Signal(float, float, float, float)
+    brush_applied = Signal(float, float, int, bool)
+    centerline_edited = Signal(list)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("ImporterCanvas")
+        self._scene = QGraphicsScene(self)
+        self.setScene(self._scene)
+        self.setRenderHints(
+            QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+        )
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+
+        self._tool_mode: str = TOOL_PAN
+        self._brush_radius_px: int = 12
+        self._image_opacity: float = 0.75
+
+        self._image_item: QGraphicsPixmapItem | None = None
+        self._mask_item: QGraphicsPixmapItem | None = None
+        self._centerline_group: QGraphicsItemGroup | None = None
+        self._fitted_group: QGraphicsItemGroup | None = None
+        self._quad_group: QGraphicsItemGroup | None = None
+        self._ruler_item: QGraphicsLineItem | None = None
+
+        self._quad_points: list[tuple[float, float]] = []
+        self._ruler_start: tuple[float, float] | None = None
+        self._painting: bool = False
+        self._centerline_pts: list[tuple[float, float]] = []
+        self._dragging_waypoint: int | None = None
+        self._last_extracted: ExtractedTrack | None = None
+
+        self._show_image = True
+        self._show_mask = True
+        self._show_centerline = True
+        self._show_fitted = True
+
+    @property
+    def tool_mode(self) -> str:
+        return self._tool_mode
+
+    def set_tool_mode(self, mode: str) -> None:
+        """Switch the active interactive canvas tool."""
+        self._tool_mode = mode
+        if mode == TOOL_PAN:
+            self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.setDragMode(QGraphicsView.DragMode.NoDrag)
+            self.setCursor(Qt.CursorShape.CrossCursor)
+        if mode == TOOL_PERSPECTIVE:
+            self._quad_points.clear()
+            self._redraw_quad()
+
+    def set_brush_radius(self, radius_px: int) -> None:
+        self._brush_radius_px = max(2, int(radius_px))
+
+    def set_image_opacity(self, opacity: float) -> None:
+        self._image_opacity = max(0.0, min(1.0, float(opacity)))
+        if self._image_item is not None:
+            self._image_item.setOpacity(self._image_opacity)
+
+    def set_layer_visibility(
+        self,
+        *,
+        image: bool | None = None,
+        mask: bool | None = None,
+        centerline: bool | None = None,
+        fitted: bool | None = None,
+    ) -> None:
+        if image is not None:
+            self._show_image = bool(image)
+            if self._image_item is not None:
+                self._image_item.setVisible(self._show_image)
+        if mask is not None:
+            self._show_mask = bool(mask)
+            if self._mask_item is not None:
+                self._mask_item.setVisible(self._show_mask)
+        if centerline is not None:
+            self._show_centerline = bool(centerline)
+            if self._centerline_group is not None:
+                self._centerline_group.setVisible(self._show_centerline)
+        if fitted is not None:
+            self._show_fitted = bool(fitted)
+            if self._fitted_group is not None:
+                self._fitted_group.setVisible(self._show_fitted)
+
+    def clear_all(self) -> None:
+        """Reset all scene items and transient overlays."""
+        self._scene.clear()
+        self._image_item = None
+        self._mask_item = None
+        self._centerline_group = None
+        self._fitted_group = None
+        self._quad_group = None
+        self._ruler_item = None
+        self._quad_points.clear()
+        self._centerline_pts.clear()
+        self._last_extracted = None
+
+    def set_background_image(self, bgr: np.ndarray) -> None:
+        """Display ``bgr`` as the base image layer and fit the viewport."""
+        self.clear_all()
+        pix = bgr_to_pixmap(bgr)
+        self._image_item = self._scene.addPixmap(pix)
+        self._image_item.setZValue(0)
+        self._image_item.setOpacity(self._image_opacity)
+        self._image_item.setVisible(self._show_image)
+        self._scene.setSceneRect(QRectF(pix.rect()))
+        self.zoom_to_fit()
+
+    def display_extracted(self, extracted: ExtractedTrack) -> None:
+        """Render rectified image, segmentation mask, centerline, and crossing markers."""
+        self._last_extracted = extracted
+        self._scene.clear()
+        self._quad_group = None
+        self._ruler_item = None
+        self._fitted_group = None
+
+        pix = bgr_to_pixmap(extracted.rectified_bgr)
+        self._image_item = self._scene.addPixmap(pix)
+        self._image_item.setZValue(0)
+        self._image_item.setOpacity(self._image_opacity)
+        self._image_item.setVisible(self._show_image)
+        self._scene.setSceneRect(QRectF(pix.rect()))
+
+        mask_pix = mask_to_overlay_pixmap(extracted.mask)
+        self._mask_item = self._scene.addPixmap(mask_pix)
+        self._mask_item.setZValue(10)
+        self._mask_item.setVisible(self._show_mask)
+
+        self._centerline_pts = list(extracted.centerline_px)
+        self._redraw_centerline(extracted)
+        self.zoom_to_fit()
+
+    def _redraw_centerline(self, extracted: ExtractedTrack | None = None) -> None:
+        if self._centerline_group is not None:
+            self._scene.removeItem(self._centerline_group)
+            self._centerline_group = None
+        if not self._centerline_pts:
+            return
+        group = QGraphicsItemGroup()
+        group.setZValue(20)
+
+        path = QPainterPath()
+        path.moveTo(self._centerline_pts[0][0], self._centerline_pts[0][1])
+        for x, y in self._centerline_pts[1:]:
+            path.lineTo(x, y)
+        if extracted is not None and extracted.is_closed:
+            path.closeSubpath()
+
+        pen = QPen(QColor(56, 189, 248), 2.5)
+        pen.setCosmetic(True)
+        path_item = QGraphicsPathItem(path)
+        path_item.setPen(pen)
+        group.addToGroup(path_item)
+
+        if extracted is not None:
+            cross_pen = QPen(QColor(245, 158, 11), 2.5)
+            cross_pen.setCosmetic(True)
+            cross_brush = QBrush(QColor(245, 158, 11, 140))
+            for cp in extracted.crossings:
+                marker = QGraphicsEllipseItem(cp.x_px - 8, cp.y_px - 8, 16, 16)
+                marker.setPen(cross_pen)
+                marker.setBrush(cross_brush)
+                group.addToGroup(marker)
+
+        self._scene.addItem(group)
+        group.setVisible(self._show_centerline)
+        self._centerline_group = group
+
+    def display_solve_result(self, result: SolveResult) -> None:
+        """Overlay fitted catalog pieces on top of the overhead image."""
+        if self._fitted_group is not None:
+            self._scene.removeItem(self._fitted_group)
+            self._fitted_group = None
+        if not result.success or not result.pieces:
+            return
+
+        # Map mm coordinates back into image-pixel coordinates around centerline centroid
+        if self._last_extracted is not None and self._last_extracted.centerline_px:
+            mm_per_px = max(1e-6, self._last_extracted.mm_per_px)
+            cx = sum(p[0] for p in self._last_extracted.centerline_px) / len(
+                self._last_extracted.centerline_px
+            )
+            cy = sum(p[1] for p in self._last_extracted.centerline_px) / len(
+                self._last_extracted.centerline_px
+            )
+        else:
+            mm_per_px = 1.0
+            cx, cy = 0.0, 0.0
+
+        group = QGraphicsItemGroup()
+        group.setZValue(30)
+
+        ground_pen = QPen(QColor(59, 130, 246), 2.0)
+        ground_pen.setCosmetic(True)
+        ground_brush = QBrush(QColor(59, 130, 246, 75))
+
+        bridge_pen = QPen(QColor(249, 115, 22), 2.5)
+        bridge_pen.setCosmetic(True)
+        bridge_brush = QBrush(QColor(249, 115, 22, 115))
+
+        for piece in result.pieces:
+            if piece.boundary_polygon:
+                qpoly = QPolygonF(
+                    [
+                        QPointF(cx + x / mm_per_px, cy + y / mm_per_px)
+                        for x, y in piece.boundary_polygon
+                    ]
+                )
+                item = QGraphicsPolygonItem(qpoly)
+                if piece.z_index > 0:
+                    item.setPen(bridge_pen)
+                    item.setBrush(bridge_brush)
+                    item.setZValue(35)
+                else:
+                    item.setPen(ground_pen)
+                    item.setBrush(ground_brush)
+                    item.setZValue(30)
+                group.addToGroup(item)
+            else:
+                x0 = cx + piece.entry_world_pos[0] / mm_per_px
+                y0 = cy + piece.entry_world_pos[1] / mm_per_px
+                x1 = cx + piece.exit_world_pos[0] / mm_per_px
+                y1 = cy + piece.exit_world_pos[1] / mm_per_px
+                line = QGraphicsLineItem(x0, y0, x1, y1)
+                line.setPen(bridge_pen if piece.z_index > 0 else ground_pen)
+                group.addToGroup(line)
+
+        self._scene.addItem(group)
+        group.setVisible(self._show_fitted)
+        self._fitted_group = group
+
+    def _redraw_quad(self) -> None:
+        if self._quad_group is not None:
+            self._scene.removeItem(self._quad_group)
+            self._quad_group = None
+        if not self._quad_points:
+            return
+        group = QGraphicsItemGroup()
+        group.setZValue(40)
+        pen = QPen(QColor(234, 179, 8), 2.0)
+        pen.setCosmetic(True)
+        brush = QBrush(QColor(234, 179, 8))
+
+        for idx, (x, y) in enumerate(self._quad_points):
+            dot = QGraphicsEllipseItem(x - 5, y - 5, 10, 10)
+            dot.setPen(pen)
+            dot.setBrush(brush)
+            group.addToGroup(dot)
+            lbl = QGraphicsSimpleTextItem(str(idx + 1))
+            lbl.setBrush(brush)
+            lbl.setPos(x + 6, y - 10)
+            group.addToGroup(lbl)
+
+        if len(self._quad_points) >= 2:
+            path = QPainterPath()
+            path.moveTo(self._quad_points[0][0], self._quad_points[0][1])
+            for x, y in self._quad_points[1:]:
+                path.lineTo(x, y)
+            if len(self._quad_points) == 4:
+                path.closeSubpath()
+            pitem = QGraphicsPathItem(path)
+            pitem.setPen(pen)
+            group.addToGroup(pitem)
+
+        self._scene.addItem(group)
+        self._quad_group = group
+
+    def zoom_to_fit(self) -> None:
+        """Scale viewport to fit the entire scene rect."""
+        rect = self._scene.sceneRect()
+        if not rect.isNull() and rect.width() > 0 and rect.height() > 0:
+            self.fitInView(rect, Qt.AspectRatioMode.KeepAspectRatio)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        factor = 1.15 if event.angleDelta().y() > 0 else 1.0 / 1.15
+        self.scale(factor, factor)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton or self._tool_mode == TOOL_PAN:
+            super().mousePressEvent(event)
+            return
+
+        pt = self.mapToScene(event.position().toPoint())
+        x, y = float(pt.x()), float(pt.y())
+
+        if self._tool_mode == TOOL_PERSPECTIVE:
+            if len(self._quad_points) >= 4:
+                self._quad_points.clear()
+            self._quad_points.append((x, y))
+            self._redraw_quad()
+            if len(self._quad_points) == 4:
+                quad = PerspectiveQuad(
+                    corners=(
+                        self._quad_points[0],
+                        self._quad_points[1],
+                        self._quad_points[2],
+                        self._quad_points[3],
+                    )
+                )
+                self.perspective_quad_changed.emit(quad)
+            return
+
+        if self._tool_mode == TOOL_RULER:
+            self._ruler_start = (x, y)
+            if self._ruler_item is not None:
+                self._scene.removeItem(self._ruler_item)
+            pen = QPen(QColor(239, 68, 68), 2.0, Qt.PenStyle.DashLine)
+            pen.setCosmetic(True)
+            self._ruler_item = self._scene.addLine(x, y, x, y, pen)
+            self._ruler_item.setZValue(45)
+            return
+
+        if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER}:
+            self._painting = True
+            self.brush_applied.emit(x, y, self._brush_radius_px, self._tool_mode == TOOL_ERASER)
+            return
+
+        if self._tool_mode == TOOL_CENTERLINE and self._centerline_pts:
+            # Find nearest centerline vertex within 18px
+            best_i = -1
+            best_d2 = 18.0 * 18.0
+            for i, (cx, cy) in enumerate(self._centerline_pts):
+                d2 = (cx - x) ** 2 + (cy - y) ** 2
+                if d2 < best_d2:
+                    best_d2 = d2
+                    best_i = i
+            self._dragging_waypoint = best_i if best_i >= 0 else None
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._tool_mode == TOOL_PAN:
+            super().mouseMoveEvent(event)
+            return
+
+        pt = self.mapToScene(event.position().toPoint())
+        x, y = float(pt.x()), float(pt.y())
+
+        if self._tool_mode == TOOL_RULER and self._ruler_start is not None and self._ruler_item:
+            self._ruler_item.setLine(self._ruler_start[0], self._ruler_start[1], x, y)
+            return
+
+        if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER} and self._painting:
+            self.brush_applied.emit(x, y, self._brush_radius_px, self._tool_mode == TOOL_ERASER)
+            return
+
+        if self._tool_mode == TOOL_CENTERLINE and self._dragging_waypoint is not None:
+            self._centerline_pts[self._dragging_waypoint] = (x, y)
+            self._redraw_centerline(self._last_extracted)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._tool_mode == TOOL_PAN:
+            super().mouseReleaseEvent(event)
+            return
+
+        pt = self.mapToScene(event.position().toPoint())
+        x, y = float(pt.x()), float(pt.y())
+
+        if self._tool_mode == TOOL_RULER and self._ruler_start is not None:
+            x0, y0 = self._ruler_start
+            self._ruler_start = None
+            self.ruler_measured.emit(x0, y0, x, y)
+            return
+
+        if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER}:
+            self._painting = False
+            return
+
+        if self._tool_mode == TOOL_CENTERLINE and self._dragging_waypoint is not None:
+            self._dragging_waypoint = None
+            self.centerline_edited.emit(list(self._centerline_pts))

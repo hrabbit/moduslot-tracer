@@ -1,0 +1,122 @@
+"""Contract tests for the importer ModuSlot module."""
+
+from __future__ import annotations
+
+import importlib
+import json
+from pathlib import Path
+
+from moduslot.core import paths
+from moduslot.core.config import ConfigManager
+from moduslot.modules.base import BaseModule, ModuleMetadata
+from moduslot.services.db import DatabaseManager
+from moduslot.services.event_bus import EventBus
+from PySide6.QtWidgets import QWidget
+
+
+def _load_manifest() -> dict[str, object]:
+    manifest_path = Path(__file__).resolve().parents[1] / "importer" / "module.json"
+    return json.loads(manifest_path.read_text(encoding="utf-8"))
+
+
+def test_manifest_and_entry_point_valid() -> None:
+    """module.json parses cleanly, declares hard dependencies, and resolves to BaseModule."""
+    data = _load_manifest()
+    assert data["id"] == "importer"
+    assert data["api_version"] == "1.0.0"
+    assert data["entry_point"] == "importer.module:ImporterModule"
+    deps = data["dependencies"]
+    assert isinstance(deps, dict)
+    assert "parts_manager" in deps
+    assert "track_designer" in deps
+    py_deps = data["python_dependencies"]
+    assert isinstance(py_deps, list)
+    assert any("numpy" in str(d) for d in py_deps)
+    assert any("opencv-python-headless" in str(d) for d in py_deps)
+
+    module_path, class_name = str(data["entry_point"]).split(":", maxsplit=1)
+    py_mod = importlib.import_module(module_path)
+    cls = getattr(py_mod, class_name)
+    assert isinstance(cls, type)
+    assert issubclass(cls, BaseModule)
+
+
+def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
+    """Module initializes migrations in tmp_path and satisfies all v1.0.0 contracts."""
+    del qtbot
+    runtime_root = tmp_path / ".moduslot"
+    monkeypatch.setenv(paths.ENV_HOME, str(runtime_root))
+    paths.set_runtime_root(runtime_root)
+    paths.ensure_runtime_directories()
+
+    data = _load_manifest()
+    raw_deps = data.get("dependencies", {})
+    deps_map = {str(k): str(v) for k, v in raw_deps.items()} if isinstance(raw_deps, dict) else {}
+    metadata = ModuleMetadata(
+        id=str(data["id"]),
+        name=str(data["name"]),
+        version=str(data["version"]),
+        description=str(data.get("description", "")),
+        author=str(data.get("author", "")),
+        icon=str(data.get("icon", "")),
+        entry_point=str(data["entry_point"]),
+        has_view=bool(data.get("has_view", True)),
+        api_version=str(data.get("api_version", "1.0.0")),
+        dependencies=deps_map,
+    )
+
+    from importer.module import ImporterModule
+
+    db_manager = DatabaseManager()
+    event_bus = EventBus()
+    cfg = ConfigManager(config_path=runtime_root / "config.json")
+    mod = ImporterModule(metadata)
+    try:
+        mod.initialize(event_bus=event_bus, db_manager=db_manager)
+
+        assert mod.get_id() == "importer"
+        assert mod.get_engine() is not None
+        assert mod.get_view() is not None
+
+        conn = db_manager.get_connection("importer")
+        tables = {
+            row[0]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table';").fetchall()
+        }
+        assert "importer_records" in tables
+        assert "import_history" in tables
+
+        dock_title, dock_widget = mod.get_dock_panel()
+        assert isinstance(dock_title, str) and dock_title
+        assert isinstance(dock_widget, QWidget)
+
+        toolbar_actions = mod.get_toolbar_actions()
+        assert len(toolbar_actions) >= 10
+
+        prefs_a = mod.get_preferences_widget(config_manager=cfg)
+        prefs_b = mod.get_preferences_widget(config_manager=cfg)
+        assert isinstance(prefs_a, QWidget)
+        assert isinstance(prefs_b, QWidget)
+        assert prefs_a is not prefs_b
+        assert callable(getattr(prefs_a, "save_settings", None))
+        prefs_a.save_settings()
+        assert cfg.get("importer", "default_max_gap_mm") is not None
+
+        card = mod.get_dashboard_widget()
+        assert isinstance(card, QWidget)
+        assert isinstance(mod.get_default_config(), dict)
+
+        menus = mod.get_menu_actions()
+        assert "File" in menus
+        assert "Tools" in menus
+        assert isinstance(mod.get_status_bar_widgets(), list)
+        assert mod.is_dirty() is False
+        assert mod.prompt_save_dialog() is True
+
+        mod.deactivate()
+        assert mod.get_engine() is None
+        assert mod.get_view() is None
+        assert mod.get_dock_panel() == ("", None)
+    finally:
+        db_manager.close_all()
+        paths.set_runtime_root(None)

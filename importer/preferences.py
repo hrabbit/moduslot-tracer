@@ -1,0 +1,94 @@
+"""Per-open Preferences widget for the Track Image Importer module."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from moduslot.core.config import ConfigManager, get_config_manager
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QLabel,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from importer.models import (
+    ALL_SEG_MODES,
+    DEFAULT_BEAM_WIDTH,
+    DEFAULT_MAX_GAP_MM,
+    SEG_MODE_AUTO_BG,
+)
+
+DEFAULT_IMPORTER_CONFIG: dict[str, Any] = {
+    "default_brand_id": "scalextric",
+    "default_system_id": "scalextric_sport_132",
+    "default_segmentation_mode": SEG_MODE_AUTO_BG,
+    "default_max_gap_mm": DEFAULT_MAX_GAP_MM,
+    "default_beam_width": DEFAULT_BEAM_WIDTH,
+    "default_image_opacity": 70,
+}
+
+
+class ImporterPreferencesWidget(QWidget):
+    """Fresh per-open preferences page persisting settings under ``importer.*``."""
+
+    def __init__(
+        self,
+        config_manager: ConfigManager | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("ImporterPreferencesWidget")
+        self._config_manager = config_manager
+
+        layout = QVBoxLayout(self)
+        header = QLabel("Track Image Importer Defaults", self)
+        header.setProperty("role", "section_title")
+        layout.addWidget(header)
+
+        form = QFormLayout()
+        cfg = self._cfg()
+
+        self.seg_mode_combo = QComboBox(self)
+        for mode in ALL_SEG_MODES:
+            self.seg_mode_combo.addItem(mode, mode)
+        saved_mode = str(cfg.get("importer", "default_segmentation_mode", SEG_MODE_AUTO_BG))
+        idx = self.seg_mode_combo.findData(saved_mode)
+        if idx >= 0:
+            self.seg_mode_combo.setCurrentIndex(idx)
+        form.addRow("Default Segmentation Mode:", self.seg_mode_combo)
+
+        self.gap_spin = QDoubleSpinBox(self)
+        self.gap_spin.setRange(1.0, 100.0)
+        self.gap_spin.setSingleStep(1.0)
+        self.gap_spin.setSuffix(" mm")
+        self.gap_spin.setValue(float(cfg.get("importer", "default_max_gap_mm", DEFAULT_MAX_GAP_MM)))
+        form.addRow("Closure Gap Tolerance:", self.gap_spin)
+
+        self.beam_spin = QSpinBox(self)
+        self.beam_spin.setRange(4, 64)
+        self.beam_spin.setValue(int(cfg.get("importer", "default_beam_width", DEFAULT_BEAM_WIDTH)))
+        form.addRow("Solver Beam Width:", self.beam_spin)
+
+        self.opacity_spin = QSpinBox(self)
+        self.opacity_spin.setRange(10, 100)
+        self.opacity_spin.setSuffix(" %")
+        self.opacity_spin.setValue(int(cfg.get("importer", "default_image_opacity", 70)))
+        form.addRow("Default Image Opacity:", self.opacity_spin)
+
+        layout.addLayout(form)
+        layout.addStretch(1)
+
+    def _cfg(self) -> ConfigManager:
+        return self._config_manager if self._config_manager is not None else get_config_manager()
+
+    def save_settings(self) -> None:
+        """Persist modified preferences into ``ConfigManager`` under ``importer``."""
+        cfg = self._cfg()
+        cfg.set("importer", "default_segmentation_mode", str(self.seg_mode_combo.currentData()))
+        cfg.set("importer", "default_max_gap_mm", float(self.gap_spin.value()))
+        cfg.set("importer", "default_beam_width", int(self.beam_spin.value()))
+        cfg.set("importer", "default_image_opacity", int(self.opacity_spin.value()))

@@ -1,0 +1,34 @@
+{
+  "topics": [
+    {
+      "id": "overview",
+      "title": "Importer Overview",
+      "file": "help/overview.md",
+      "category": "Importer",
+      "order": 10,
+      "keywords": [
+        "importer",
+        "overview",
+        "image",
+        "photo",
+        "diagram"
+      ]
+    },
+    {
+      "id": "calibration_and_fitting",
+      "title": "Calibration, Touch-Up & Part Fitting",
+      "file": "help/calibration_and_fitting.md",
+      "category": "Importer",
+      "order": 20,
+      "keywords": [
+        "calibration",
+        "perspective",
+        "ruler",
+        "bridge",
+        "overpass",
+        "bom",
+        "track designer"
+      ]
+    }
+  ]
+}

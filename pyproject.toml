@@ -1,0 +1,23 @@
+[project]
+name = "moduslot-importer"
+version = "0.1.0"
+description = "Importer third-party ModuSlot module."
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26.0", "opencv-python-headless>=4.9.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-qt>=4.4", "pytest-cov>=5.0", "ruff>=0.6"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["importer"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=importer --cov-report=term-missing --cov-fail-under=90"

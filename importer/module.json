@@ -1,0 +1,21 @@
+{
+  "id": "importer",
+  "name": "Track Image Importer",
+  "version": "0.1.0",
+  "api_version": "1.0.0",
+  "description": "Convert overhead slot car track images and diagrams into ModuSlot catalog parts.",
+  "author": "Third-Party Developer",
+  "icon": "puzzle",
+  "entry_point": "importer.module:ImporterModule",
+  "has_view": true,
+  "dependencies": {
+    "parts_manager": "^1.0.0",
+    "track_designer": "^1.0.0"
+  },
+  "soft_dependencies": {},
+  "service_dependencies": [],
+  "python_dependencies": [
+    "numpy>=1.26.0",
+    "opencv-python-headless>=4.9.0"
+  ]
+}
