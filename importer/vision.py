@@ -613,6 +613,68 @@ def trace_centerline_from_skeleton(
         for eid in to_remove:
             edges.pop(eid, None)
 
+    # Contract short internal bars connecting two degree-3+ junctions (angled bridge crossings
+    # where thinning splits a 4-way X-crossing into two nearby T-junctions).
+    contract_thresh = max(14.0, estimated_width_px * 1.5)
+    for _ in range(32):
+        incident = {}
+        for eid, (u, v, _pts) in edges.items():
+            incident.setdefault(u, []).append(eid)
+            if v != u:
+                incident.setdefault(v, []).append(eid)
+        short_bar: int | None = None
+        short_len = contract_thresh
+        for eid, (u, v, pts) in edges.items():
+            if u == v:
+                continue
+            if len(incident.get(u, [])) >= 3 and len(incident.get(v, [])) >= 3:
+                elen = _polyline_len(pts)
+                if elen < short_len:
+                    short_len = elen
+                    short_bar = eid
+        if short_bar is None:
+            break
+        u, v, _pts = edges.pop(short_bar)
+        ux, uy = node_centroids[u]
+        vx, vy = node_centroids[v]
+        merged_pt = ((ux + vx) * 0.5, (uy + vy) * 0.5)
+        node_centroids[u] = merged_pt
+        for eid, (eu, ev, epts) in list(edges.items()):
+            new_u = u if eu == v else eu
+            new_v = u if ev == v else ev
+            if new_u != eu or new_v != ev or eu == u or ev == u:
+                updated_pts = list(epts)
+                if new_u == u:
+                    updated_pts[0] = merged_pt
+                if new_v == u:
+                    updated_pts[-1] = merged_pt
+                if new_u == new_v and _polyline_len(updated_pts) < contract_thresh:
+                    edges.pop(eid, None)
+                else:
+                    edges[eid] = (new_u, new_v, updated_pts)
+
+    # Duplicate shared overlap segments connecting two odd-degree junctions (where an overpass
+    # runs parallel over a lower track segment in 2D) so every crossing vertex has even degree.
+    dup_thresh = max(30.0, estimated_width_px * 4.5)
+    for _ in range(16):
+        inc_count: dict[int, int] = {}
+        for _eid, (u, v, _pts) in edges.items():
+            inc_count[u] = inc_count.get(u, 0) + 1
+            inc_count[v] = inc_count.get(v, 0) + 1
+        best_dup: int | None = None
+        best_len = dup_thresh
+        for eid, (u, v, pts) in edges.items():
+            if u != v and inc_count.get(u, 0) % 2 == 1 and inc_count.get(v, 0) % 2 == 1:
+                elen = _polyline_len(pts)
+                if elen < best_len:
+                    best_len = elen
+                    best_dup = eid
+        if best_dup is None:
+            break
+        u, v, pts = edges[best_dup]
+        edges[next_edge_id] = (u, v, list(pts))
+        next_edge_id += 1
+
     if not edges:
         # Fallback: trace longest simple pixel walk
         ordered_xy = [(float(x), float(y)) for y, x in sorted(pixel_set)]
@@ -673,41 +735,94 @@ def trace_centerline_from_skeleton(
             pairings[best_pair[0]] = best_pair[1]
             pairings[best_pair[1]] = best_pair[0]
 
-    # Walk chains following pairings to find the longest closed loop (or open path)
-    visited_edges: set[int] = set()
-    candidates: list[tuple[bool, float, list[tuple[float, float]]]] = []
+    # Walk chains following pairings to collect all cycles / paths
+    def _walk_components() -> list[tuple[bool, float, list[int], list[tuple[float, float]]]]:
+        visited_e: set[int] = set()
+        comps: list[tuple[bool, float, list[int], list[tuple[float, float]]]] = []
+        for start_eid in edges:
+            if start_eid in visited_e:
+                continue
+            chain_pts: list[tuple[float, float]] = []
+            used_eids: list[int] = []
+            curr_eid = start_eid
+            from_start = True
+            local_visited: set[int] = set()
+            closed = False
 
-    for start_eid in edges:
-        if start_eid in visited_edges:
-            continue
-        chain_pts: list[tuple[float, float]] = []
-        curr_eid = start_eid
-        from_start = True
-        local_visited: set[int] = set()
-        closed = False
+            while curr_eid not in local_visited:
+                local_visited.add(curr_eid)
+                visited_e.add(curr_eid)
+                used_eids.append(curr_eid)
+                _u, _v, pts = edges[curr_eid]
+                ordered_seg = pts if from_start else list(reversed(pts))
+                if chain_pts:
+                    chain_pts.extend(ordered_seg[1:])
+                else:
+                    chain_pts.extend(ordered_seg)
 
-        while curr_eid not in local_visited:
-            local_visited.add(curr_eid)
-            visited_edges.add(curr_eid)
-            _u, _v, pts = edges[curr_eid]
-            ordered_seg = pts if from_start else list(reversed(pts))
-            if chain_pts:
-                chain_pts.extend(ordered_seg[1:])
-            else:
-                chain_pts.extend(ordered_seg)
+                exit_end = (curr_eid, not from_start)
+                nxt = pairings.get(exit_end)
+                if nxt is None:
+                    break
+                nxt_eid, nxt_is_start = nxt
+                if nxt_eid == start_eid and nxt_is_start:
+                    closed = True
+                    break
+                curr_eid = nxt_eid
+                from_start = nxt_is_start
 
-            exit_end = (curr_eid, not from_start)
-            nxt = pairings.get(exit_end)
-            if nxt is None:
+            comps.append((closed, _polyline_len(chain_pts), used_eids, chain_pts))
+        return comps
+
+    # Hierholzer-style cycle splicing: if two closed cycles meet at a degree-4+ crossing,
+    # swap the pairing at that crossing to splice them into a single unified circuit.
+    for _ in range(16):
+        comps = _walk_components()
+        closed_comps = [c for c in comps if c[0]]
+        if len(closed_comps) <= 1:
+            break
+        edge_to_comp: dict[int, int] = {}
+        for cid, (_cl, _ln, eids, _pts) in enumerate(closed_comps):
+            for eid in eids:
+                edge_to_comp[eid] = cid
+        spliced = False
+        for _nid, ends in incident_ends.items():
+            if len(ends) < 4:
+                continue
+            # Find two paired ends belonging to two different closed cycles
+            pairs_at_node: list[tuple[tuple[int, bool], tuple[int, bool]]] = []
+            seen_end: set[tuple[int, bool]] = set()
+            for e in ends:
+                if e in seen_end or e not in pairings:
+                    continue
+                partner = pairings[e]
+                if partner in seen_end:
+                    continue
+                seen_end.add(e)
+                seen_end.add(partner)
+                pairs_at_node.append((e, partner))
+            for i in range(len(pairs_at_node)):
+                for j in range(i + 1, len(pairs_at_node)):
+                    a1, a2 = pairs_at_node[i]
+                    b1, b2 = pairs_at_node[j]
+                    c_a = edge_to_comp.get(a1[0])
+                    c_b = edge_to_comp.get(b1[0])
+                    if c_a is not None and c_b is not None and c_a != c_b:
+                        # Splice (a1-a2, b1-b2) -> (a1-b1, a2-b2)
+                        pairings[a1] = b1
+                        pairings[b1] = a1
+                        pairings[a2] = b2
+                        pairings[b2] = a2
+                        spliced = True
+                        break
+                if spliced:
+                    break
+            if spliced:
                 break
-            nxt_eid, nxt_is_start = nxt
-            if nxt_eid == start_eid and nxt_is_start:
-                closed = True
-                break
-            curr_eid = nxt_eid
-            from_start = nxt_is_start
+        if not spliced:
+            break
 
-        candidates.append((closed, _polyline_len(chain_pts), chain_pts))
+    candidates = [(cl, ln, pts) for cl, ln, _eids, pts in _walk_components()]
 
     best_loop: list[tuple[float, float]] = []
     best_closed = False

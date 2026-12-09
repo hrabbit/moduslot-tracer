@@ -157,7 +157,8 @@ def test_load_image_bgr_and_rgba(tmp_path: Path) -> None:
         ("track001.png", SEG_MODE_AUTO_BG, 100, 500.0),
         ("track003.png", SEG_MODE_ROADBED_GRAY, 80, 300.0),
         ("track011.jpg", SEG_MODE_AUTO_BG, 60, 500.0),
-        ("track015.png", SEG_MODE_ROADBED_GRAY, 60, 400.0),
+        ("track013.png", SEG_MODE_ROADBED_GRAY, 200, 450.0),
+        ("track015.png", SEG_MODE_ROADBED_GRAY, 200, 500.0),
     ],
 )
 def test_real_sample_fixtures_extract_centerline(
