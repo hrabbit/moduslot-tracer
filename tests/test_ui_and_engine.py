@@ -88,7 +88,9 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **kw: ("", ""))
         assert view.open_image_dialog() is False
 
-        # Async extract via QThread
+        # Async extract via QThread (twice in a row to guard against Shiboken deleted-item crash)
+        with qtbot.waitSignal(engine.extraction_ready, timeout=5000):
+            view.run_extract()
         with qtbot.waitSignal(engine.extraction_ready, timeout=5000):
             view.run_extract()
         assert engine.extracted is not None

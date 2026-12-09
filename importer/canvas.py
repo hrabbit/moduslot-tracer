@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+import shiboken6
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
@@ -124,9 +125,21 @@ class ImporterCanvas(QGraphicsView):
     def set_brush_radius(self, radius_px: int) -> None:
         self._brush_radius_px = max(2, int(radius_px))
 
+    def _safe_remove_item(self, item: object | None) -> None:
+        if item is not None and shiboken6.isValid(item):
+            self._scene.removeItem(item)
+
+    def _reset_scene_refs(self) -> None:
+        self._image_item = None
+        self._mask_item = None
+        self._centerline_group = None
+        self._fitted_group = None
+        self._quad_group = None
+        self._ruler_item = None
+
     def set_image_opacity(self, opacity: float) -> None:
         self._image_opacity = max(0.0, min(1.0, float(opacity)))
-        if self._image_item is not None:
+        if self._image_item is not None and shiboken6.isValid(self._image_item):
             self._image_item.setOpacity(self._image_opacity)
 
     def set_layer_visibility(
@@ -139,30 +152,25 @@ class ImporterCanvas(QGraphicsView):
     ) -> None:
         if image is not None:
             self._show_image = bool(image)
-            if self._image_item is not None:
+            if self._image_item is not None and shiboken6.isValid(self._image_item):
                 self._image_item.setVisible(self._show_image)
         if mask is not None:
             self._show_mask = bool(mask)
-            if self._mask_item is not None:
+            if self._mask_item is not None and shiboken6.isValid(self._mask_item):
                 self._mask_item.setVisible(self._show_mask)
         if centerline is not None:
             self._show_centerline = bool(centerline)
-            if self._centerline_group is not None:
+            if self._centerline_group is not None and shiboken6.isValid(self._centerline_group):
                 self._centerline_group.setVisible(self._show_centerline)
         if fitted is not None:
             self._show_fitted = bool(fitted)
-            if self._fitted_group is not None:
+            if self._fitted_group is not None and shiboken6.isValid(self._fitted_group):
                 self._fitted_group.setVisible(self._show_fitted)
 
     def clear_all(self) -> None:
         """Reset all scene items and transient overlays."""
         self._scene.clear()
-        self._image_item = None
-        self._mask_item = None
-        self._centerline_group = None
-        self._fitted_group = None
-        self._quad_group = None
-        self._ruler_item = None
+        self._reset_scene_refs()
         self._quad_points.clear()
         self._centerline_pts.clear()
         self._last_extracted = None
@@ -182,9 +190,7 @@ class ImporterCanvas(QGraphicsView):
         """Render rectified image, segmentation mask, centerline, and crossing markers."""
         self._last_extracted = extracted
         self._scene.clear()
-        self._quad_group = None
-        self._ruler_item = None
-        self._fitted_group = None
+        self._reset_scene_refs()
 
         pix = bgr_to_pixmap(extracted.rectified_bgr)
         self._image_item = self._scene.addPixmap(pix)
@@ -203,9 +209,8 @@ class ImporterCanvas(QGraphicsView):
         self.zoom_to_fit()
 
     def _redraw_centerline(self, extracted: ExtractedTrack | None = None) -> None:
-        if self._centerline_group is not None:
-            self._scene.removeItem(self._centerline_group)
-            self._centerline_group = None
+        self._safe_remove_item(self._centerline_group)
+        self._centerline_group = None
         if not self._centerline_pts:
             return
         group = QGraphicsItemGroup()
@@ -240,9 +245,8 @@ class ImporterCanvas(QGraphicsView):
 
     def display_solve_result(self, result: SolveResult) -> None:
         """Overlay fitted catalog pieces on top of the overhead image."""
-        if self._fitted_group is not None:
-            self._scene.removeItem(self._fitted_group)
-            self._fitted_group = None
+        self._safe_remove_item(self._fitted_group)
+        self._fitted_group = None
         if not result.success or not result.pieces:
             return
 
@@ -302,9 +306,8 @@ class ImporterCanvas(QGraphicsView):
         self._fitted_group = group
 
     def _redraw_quad(self) -> None:
-        if self._quad_group is not None:
-            self._scene.removeItem(self._quad_group)
-            self._quad_group = None
+        self._safe_remove_item(self._quad_group)
+        self._quad_group = None
         if not self._quad_points:
             return
         group = QGraphicsItemGroup()
@@ -374,8 +377,8 @@ class ImporterCanvas(QGraphicsView):
 
         if self._tool_mode == TOOL_RULER:
             self._ruler_start = (x, y)
-            if self._ruler_item is not None:
-                self._scene.removeItem(self._ruler_item)
+            self._safe_remove_item(self._ruler_item)
+            self._ruler_item = None
             pen = QPen(QColor(239, 68, 68), 2.0, Qt.PenStyle.DashLine)
             pen.setCosmetic(True)
             self._ruler_item = self._scene.addLine(x, y, x, y, pen)
@@ -406,7 +409,12 @@ class ImporterCanvas(QGraphicsView):
         pt = self.mapToScene(event.position().toPoint())
         x, y = float(pt.x()), float(pt.y())
 
-        if self._tool_mode == TOOL_RULER and self._ruler_start is not None and self._ruler_item:
+        if (
+            self._tool_mode == TOOL_RULER
+            and self._ruler_start is not None
+            and self._ruler_item is not None
+            and shiboken6.isValid(self._ruler_item)
+        ):
             self._ruler_item.setLine(self._ruler_start[0], self._ruler_start[1], x, y)
             return
 

@@ -27,14 +27,25 @@ from importer.models import (
 )
 
 _NEIGHBOR_OFFSETS: tuple[tuple[int, int], ...] = (
+    (-1, 0),
+    (0, 1),
+    (1, 0),
+    (0, -1),
     (-1, -1),
+    (-1, 1),
+    (1, 1),
+    (1, -1),
+)
+
+_RING_OFFSETS: tuple[tuple[int, int], ...] = (
     (-1, 0),
     (-1, 1),
-    (0, -1),
     (0, 1),
-    (1, -1),
-    (1, 0),
     (1, 1),
+    (1, 0),
+    (1, -1),
+    (0, -1),
+    (-1, -1),
 )
 
 
@@ -118,14 +129,15 @@ def segment_track(
         raw_mask = np.where(dist_u8 >= thresh, np.uint8(255), np.uint8(0))
     elif mode == SEG_MODE_ROADBED_GRAY:
         hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+        hue = hsv[:, :, 0]
         sat = hsv[:, :, 1]
         val = hsv[:, :, 2]
-        max_val = max(40, min(240, 175 + cfg.threshold_offset))
-        raw_mask = np.where(
-            (sat <= 65) & (val >= 15) & (val <= max_val),
-            np.uint8(255),
-            np.uint8(0),
+        max_val = max(40, min(240, 185 + cfg.threshold_offset))
+        is_neutral = (sat <= 70) & (val >= 15) & (val <= max_val)
+        is_cool_plastic = (
+            (hue >= 90) & (hue <= 140) & (sat <= 135) & (val >= 15) & (val <= min(220, max_val))
         )
+        raw_mask = np.where(is_neutral | is_cool_plastic, np.uint8(255), np.uint8(0))
     elif mode == SEG_MODE_DARK_TRACK:
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
         otsu_val, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
@@ -173,28 +185,42 @@ def segment_track(
         return np.zeros((h, w), dtype=np.uint8)
 
     result = np.where(labels == largest_idx, np.uint8(255), np.uint8(0))
-    # Fill tiny internal pinholes (slot rails / logos) without closing track loops
+    # Fill tiny internal pinholes (slot rails / lane stripes / logos) without closing infields
+    result = _fill_small_holes(result)
     hole_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(3, k), max(3, k)))
     result = cv2.morphologyEx(result, cv2.MORPH_CLOSE, hole_kernel)
     return result
 
 
-def skeletonize_mask(mask: np.ndarray, *, max_dim: int = 720) -> np.ndarray:
-    """Compute a 1-pixel-wide topological skeleton using vectorized Zhang-Suen thinning."""
-    h, w = mask.shape[:2]
-    scale = 1.0
-    if max(h, w) > max_dim:
-        scale = max_dim / float(max(h, w))
-        work = cv2.resize(
-            mask,
-            (max(8, int(round(w * scale))), max(8, int(round(h * scale)))),
-            interpolation=cv2.INTER_AREA,
-        )
-        img = (work >= 128).astype(np.uint8)
-    else:
-        img = (mask >= 128).astype(np.uint8)
+def _fill_small_holes(mask: np.ndarray, *, max_hole_ratio: float = 0.015) -> np.ndarray:
+    """Fill interior background holes smaller than ``max_hole_ratio`` of mask area."""
+    mask_area = int(np.count_nonzero(mask))
+    if mask_area == 0:
+        return mask
+    inv = np.where(mask == 0, np.uint8(255), np.uint8(0))
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=8)
+    if num_labels <= 1:
+        return mask
+    border_labels = (
+        set(labels[0, :].tolist())
+        | set(labels[-1, :].tolist())
+        | set(labels[:, 0].tolist())
+        | set(labels[:, -1].tolist())
+    )
+    max_area = max(40, int(mask_area * max_hole_ratio))
+    out = mask.copy()
+    for lbl in range(1, num_labels):
+        if lbl in border_labels:
+            continue
+        if int(stats[lbl, cv2.CC_STAT_AREA]) <= max_area:
+            out[labels == lbl] = 255
+    return out
 
-    # Pad by 1 pixel to simplify 3x3 neighborhood slicing
+
+def _zhang_suen_thin(mask: np.ndarray) -> np.ndarray:
+    """Run vectorized Zhang-Suen thinning on a binary mask after mild boundary smoothing."""
+    blur = cv2.GaussianBlur(mask, (5, 5), 0)
+    img = (blur >= 128).astype(np.uint8)
     padded = np.pad(img, 1, mode="constant", constant_values=0)
 
     for _ in range(512):
@@ -236,18 +262,44 @@ def skeletonize_mask(mask: np.ndarray, *, max_dim: int = 720) -> np.ndarray:
         if not changed:
             break
 
-    skel_small = (padded[1:-1, 1:-1] * 255).astype(np.uint8)
-    if scale >= 1.0:
-        return skel_small
-    # Map thinned pixels back to full-res coordinates cleanly
-    ys, xs = np.nonzero(skel_small)
-    full = np.zeros((h, w), dtype=np.uint8)
-    if len(xs) > 0:
-        inv = 1.0 / scale
-        fx = np.clip(np.round(xs * inv).astype(np.int32), 0, w - 1)
-        fy = np.clip(np.round(ys * inv).astype(np.int32), 0, h - 1)
-        full[fy, fx] = 255
-    return full
+    # Remove redundant L-corner stairstep pixels so diagonal lines are strictly 1px wide
+    for _ in range(2):
+        p2 = padded[:-2, 1:-1]
+        p3 = padded[:-2, 2:]
+        p4 = padded[1:-1, 2:]
+        p5 = padded[2:, 2:]
+        p6 = padded[2:, 1:-1]
+        p7 = padded[2:, :-2]
+        p8 = padded[1:-1, :-2]
+        p9 = padded[:-2, :-2]
+        p1 = padded[1:-1, 1:-1]
+        # Only remove an L-corner pixel when its two 4-neighbors are connected via it
+        # and the opposite diagonal is empty (strictly preserves 8-connectivity).
+        l_ne = (p1 == 1) & (p2 == 1) & (p4 == 1) & (p7 == 0) & (p6 == 0) & (p8 == 0)
+        padded[1:-1, 1:-1][l_ne] = 0
+        l_se = (p1 == 1) & (p4 == 1) & (p6 == 1) & (p9 == 0) & (p2 == 0) & (p8 == 0)
+        padded[1:-1, 1:-1][l_se] = 0
+        l_sw = (p1 == 1) & (p6 == 1) & (p8 == 1) & (p3 == 0) & (p2 == 0) & (p4 == 0)
+        padded[1:-1, 1:-1][l_sw] = 0
+        l_nw = (p1 == 1) & (p8 == 1) & (p2 == 1) & (p5 == 0) & (p4 == 0) & (p6 == 0)
+        padded[1:-1, 1:-1][l_nw] = 0
+
+    return (padded[1:-1, 1:-1] * 255).astype(np.uint8)
+
+
+def skeletonize_mask(mask: np.ndarray, *, max_dim: int = 512) -> np.ndarray:
+    """Compute a 1-pixel-wide topological skeleton using vectorized Zhang-Suen thinning."""
+    h, w = mask.shape[:2]
+    if max(h, w) > max_dim:
+        scale = max_dim / float(max(h, w))
+        work = cv2.resize(
+            mask,
+            (max(16, int(round(w * scale))), max(16, int(round(h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+        skel_small = _zhang_suen_thin(work)
+        return cv2.resize(skel_small, (w, h), interpolation=cv2.INTER_NEAREST)
+    return _zhang_suen_thin(mask)
 
 
 def estimate_track_width_px(mask: np.ndarray, skeleton: np.ndarray) -> float:
@@ -383,6 +435,16 @@ def _resample_polyline(
     return out
 
 
+def _crossing_number(
+    pixel: tuple[int, int],
+    pixel_set: set[tuple[int, int]],
+) -> int:
+    """Return the Rutovitz 8-ring crossing number (1=endpoint, 2=curve, >=3=junction)."""
+    y, x = pixel
+    ring = [1 if (y + dy, x + dx) in pixel_set else 0 for dy, dx in _RING_OFFSETS]
+    return sum(1 for i in range(8) if ring[i] == 0 and ring[(i + 1) % 8] == 1)
+
+
 def trace_centerline_from_skeleton(
     skeleton: np.ndarray,
     *,
@@ -391,18 +453,19 @@ def trace_centerline_from_skeleton(
 ) -> tuple[list[tuple[float, float]], bool, list[tuple[float, float]]]:
     """Trace an ordered centerline polyline (x, y) and crossing points from a 1px skeleton.
 
-    Handles both simple closed loops and figure-8 / overpass crossings via degree-4
-    tangent-continuity branch pairing.
+    Handles both simple closed loops and figure-8 / overpass crossings via Rutovitz
+    crossing-number junction detection and degree-4 tangent-continuity branch pairing.
     """
     ys, xs = np.nonzero(skeleton > 0)
     if len(xs) < 6:
         return [], False, []
 
     pixel_set = {(int(y), int(x)) for y, x in zip(ys, xs, strict=False)}
-    degrees = {p: len(_skeleton_neighbors(p, pixel_set)) for p in pixel_set}
+    crossing_nums = {p: _crossing_number(p, pixel_set) for p in pixel_set}
+    neighbor_counts = {p: len(_skeleton_neighbors(p, pixel_set)) for p in pixel_set}
 
-    # Fast path: pure simple loop (all pixels have degree 2)
-    if all(d == 2 for d in degrees.values()):
+    # Fast path: pure simple loop (all pixels have CN == 2 and degree <= 4)
+    if all(crossing_nums[p] == 2 and neighbor_counts[p] <= 4 for p in pixel_set):
         start = min(pixel_set)
         ordered = [start]
         visited = {start}
@@ -419,9 +482,9 @@ def trace_centerline_from_skeleton(
         pts = _smooth_polyline(pts, smooth_window, is_closed=True)
         return pts, True, []
 
-    # Cluster junction pixels (degree >= 3) within a small merge radius so twin
-    # T-junctions at a bridge crossing merge into a single 4-way crossing node.
-    junction_pixels = {p for p, d in degrees.items() if d >= 3}
+    # Cluster true junction pixels (CN >= 3 or 5+ neighbor crossing hubs) within a small merge
+    # radius so twin T-junctions at a bridge crossing merge into a single 4-way crossing node.
+    junction_pixels = {p for p in pixel_set if crossing_nums[p] >= 3 or neighbor_counts[p] >= 5}
     merge_radius = max(3, int(round(estimated_width_px * 0.45)))
     node_id_of: dict[tuple[int, int], int] = {}
     node_centroids: dict[int, tuple[float, float]] = {}
@@ -447,15 +510,20 @@ def trace_centerline_from_skeleton(
                 queue.append(other)
         nid = next_node_id
         next_node_id += 1
+        hub = set(cluster)
         for pix in cluster:
+            for nbr in _skeleton_neighbors(pix, pixel_set):
+                if nbr not in node_id_of:
+                    hub.add(nbr)
+        for pix in hub:
             node_id_of[pix] = nid
         mean_x = sum(p[1] for p in cluster) / len(cluster)
         mean_y = sum(p[0] for p in cluster) / len(cluster)
         node_centroids[nid] = (mean_x, mean_y)
 
-    # Also register degree-1 endpoints as graph nodes
-    for p, d in degrees.items():
-        if d == 1 and p not in node_id_of:
+    # Also register endpoints (CN == 1) as graph nodes
+    for p, cn in crossing_nums.items():
+        if cn == 1 and p not in node_id_of:
             nid = next_node_id
             next_node_id += 1
             node_id_of[p] = nid
@@ -594,9 +662,7 @@ def trace_centerline_from_skeleton(
 
     # Walk chains following pairings to find the longest closed loop (or open path)
     visited_edges: set[int] = set()
-    best_loop: list[tuple[float, float]] = []
-    best_closed = False
-    best_len = -1.0
+    candidates: list[tuple[bool, float, list[tuple[float, float]]]] = []
 
     for start_eid in edges:
         if start_eid in visited_edges:
@@ -628,11 +694,20 @@ def trace_centerline_from_skeleton(
             curr_eid = nxt_eid
             from_start = nxt_is_start
 
-        length = _polyline_len(chain_pts)
-        if (closed and not best_closed) or (closed == best_closed and length > best_len):
-            best_loop = chain_pts
-            best_closed = closed
-            best_len = length
+        candidates.append((closed, _polyline_len(chain_pts), chain_pts))
+
+    best_loop: list[tuple[float, float]] = []
+    best_closed = False
+    if candidates:
+        max_len = max(c[1] for c in candidates)
+        # Prefer closed loops unless a closed loop is just a tiny artifact (< 35% of longest path)
+        viable_closed = [c for c in candidates if c[0] and c[1] >= max_len * 0.35]
+        chosen = (
+            max(viable_closed, key=lambda c: c[1])
+            if viable_closed
+            else max(candidates, key=lambda c: c[1])
+        )
+        best_closed, _best_len, best_loop = chosen
 
     if len(best_loop) >= 4:
         best_loop = _resample_polyline(
@@ -661,15 +736,40 @@ def extract_track_from_image(
 
     rectified = apply_perspective_warp(bgr, perspective_quad) if perspective_quad else bgr.copy()
     mask = segment_track(rectified, seg, add_mask=add_mask, erase_mask=erase_mask)
-    skeleton = skeletonize_mask(mask)
-    width_px = estimate_track_width_px(mask, skeleton)
-    mm_per_px = compute_mm_per_px(cal, width_px, system_roadbed_width_mm)
 
-    centerline_px, is_closed, crossings_px = trace_centerline_from_skeleton(
-        skeleton,
-        estimated_width_px=max(8.0, width_px),
-        smooth_window=seg.smooth_window,
-    )
+    # Run thinning & graph tracing in a continuous downscaled space (no upscaling pixel gaps),
+    # then map the resulting float polyline coordinates cleanly back to full image resolution.
+    h, w = mask.shape[:2]
+    max_dim = 512
+    if max(h, w) > max_dim:
+        trace_scale = max_dim / float(max(h, w))
+        mask_work = cv2.resize(
+            mask,
+            (max(16, int(round(w * trace_scale))), max(16, int(round(h * trace_scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+        skel_work = _zhang_suen_thin(mask_work)
+        width_work = estimate_track_width_px(mask_work, skel_work)
+        centerline_work, is_closed, crossings_work = trace_centerline_from_skeleton(
+            skel_work,
+            estimated_width_px=max(6.0, width_work),
+            smooth_window=seg.smooth_window,
+        )
+        inv_scale = 1.0 / trace_scale
+        width_px = width_work * inv_scale
+        centerline_px = [(x * inv_scale, y * inv_scale) for x, y in centerline_work]
+        crossings_px = [(x * inv_scale, y * inv_scale) for x, y in crossings_work]
+        skeleton = cv2.resize(skel_work, (w, h), interpolation=cv2.INTER_NEAREST)
+    else:
+        skeleton = _zhang_suen_thin(mask)
+        width_px = estimate_track_width_px(mask, skeleton)
+        centerline_px, is_closed, crossings_px = trace_centerline_from_skeleton(
+            skeleton,
+            estimated_width_px=max(6.0, width_px),
+            smooth_window=seg.smooth_window,
+        )
+
+    mm_per_px = compute_mm_per_px(cal, width_px, system_roadbed_width_mm)
 
     warnings: list[str] = []
     if not centerline_px:

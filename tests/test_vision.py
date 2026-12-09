@@ -152,15 +152,21 @@ def test_load_image_bgr_and_rgba(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("filename", "mode"),
+    ("filename", "mode", "min_pts", "min_span_px"),
     [
-        ("track001.png", SEG_MODE_AUTO_BG),
-        ("track003.png", SEG_MODE_ROADBED_GRAY),
-        ("track011.jpg", SEG_MODE_AUTO_BG),
+        ("track001.png", SEG_MODE_AUTO_BG, 100, 500.0),
+        ("track003.png", SEG_MODE_ROADBED_GRAY, 80, 300.0),
+        ("track011.jpg", SEG_MODE_AUTO_BG, 60, 500.0),
+        ("track015.png", SEG_MODE_ROADBED_GRAY, 60, 400.0),
     ],
 )
-def test_real_sample_fixtures_extract_centerline(filename: str, mode: str) -> None:
-    """Real uploaded sample images in tests/fixtures/samples/ extract valid centerlines."""
+def test_real_sample_fixtures_extract_centerline(
+    filename: str,
+    mode: str,
+    min_pts: int,
+    min_span_px: float,
+) -> None:
+    """Real uploaded sample images in tests/fixtures/samples/ extract full-span centerlines."""
     sample_path = SAMPLES_DIR / filename
     if not sample_path.is_file():
         pytest.skip(f"Sample image not present: {sample_path}")
@@ -170,6 +176,9 @@ def test_real_sample_fixtures_extract_centerline(filename: str, mode: str) -> No
         system_roadbed_width_mm=156.0,
         segmentation=SegmentationConfig(mode=mode),
     )
-    assert len(extracted.centerline_mm) >= 20
+    assert len(extracted.centerline_mm) >= min_pts
+    xs = [p[0] for p in extracted.centerline_px]
+    ys = [p[1] for p in extracted.centerline_px]
+    assert max(max(xs) - min(xs), max(ys) - min(ys)) >= min_span_px
     assert extracted.estimated_width_px > 5.0
     assert extracted.mm_per_px > 0.0
