@@ -16,10 +16,38 @@ Before modifying any code, read both bundled reference documents in `docs/`:
 - Return a fresh `QWidget` instance on every `get_preferences_widget()` call
   (never cache destroyed Qt widgets).
 
-## 3. Test Isolation & Quality Gates
+# AGENTS.md — ModuSlot Third-Party Module Guidelines
+
+## Architecture & Scope
+- Target **ModuSlot Module API `v1.0.0`**.
+- Read `docs/ModuSlot_Module_Developer_Handbook_v1.0.5.md` and
+  `docs/ModuSlot_Third_Party_Module_SDK_Scaffold_Guide_v1.0.3.md` before making changes.
+- Keep all edits strictly inside this plugin repository; **never** modify installed
+  `moduslot` packages or site-packages.
+- Place module-owned specifications, file format docs, and user manuals inside
+  `<module_id>/docs/` (and register F1 help topics in `<module_id>/docs/help.json`).
+
+## 3. UI, Icons, Toolbar & Internationalization (Mandatory)
+- **Sidebar Icon**: Every module with `"has_view": true` **must** declare a valid
+  `IconManager` icon token in `<module_id>/module.json` (`"icon": "..."`) for the
+  56px left sidebar and Preferences list.
+- **Toolbar Icon & Text Parity**: Every `QAction` returned by `get_toolbar_actions()`
+  **must** set both an `IconManager` icon and a translated text label so
+  `ToolButtonIconOnly`, `ToolButtonTextOnly`, and `ToolButtonTextBesideIcon` modes
+  all render cleanly.
+- **Mandatory `i18n` Usage**: All user-facing strings (menu items, toolbar actions,
+  dock panel titles, buttons, labels, tooltips, dialogs, status badges, and dynamic
+  help titles) **must** be defined in `<module_id>/i18n/en.json` and resolved via
+  `self.context.i18n.t("<module_id>.<key>", default="...")`—never hardcode raw UI
+  strings in Python code.
+- **Theming & Preferences**: Use ModuSlot QSS CSS variables (`var(--bg-surface)`,
+  `var(--text-primary)`, etc.) rather than hardcoded hex colors, and return a
+  **fresh** `QWidget` on every `get_preferences_widget()` call.
+
+## 4. Test Isolation & Quality Gates
 - Isolate all automated tests using `tmp_path` and `monkeypatch`; never read from or write
   to the user's real `~/.moduslot/` directory.
 - Before committing any change, all three checks must pass cleanly:
   - `ruff check .`
   - `ruff format --check .`
-  - `QT_QPA_PLATFORM=offscreen pytest`
+  - `QT_QPA_PLATFORM=offscreen pytest` (`>= 90%` coverage)

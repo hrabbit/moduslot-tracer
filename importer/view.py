@@ -6,8 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from moduslot.core import paths
+from moduslot.core.i18n import get_i18n
 from moduslot.modules.base import BaseEngine, BaseView
 from moduslot.services.event_bus import EventBus
+from moduslot.ui.icons import get_icon_manager
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QVBoxLayout, QWidget
@@ -38,6 +40,7 @@ class ImporterView(BaseView):
         super().__init__(engine=engine, parent=parent)
         self.setObjectName("ImporterView")
         self._event_bus = event_bus
+        self._icon_bindings: list[tuple[QAction, str]] = []
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -55,66 +58,209 @@ class ImporterView(BaseView):
         assert isinstance(self._engine, ImporterEngine)
         return self._engine
 
+    def _make_action(
+        self,
+        text_key: str,
+        default_text: str,
+        icon_name: str,
+        *,
+        tooltip_key: str | None = None,
+        default_tooltip: str = "",
+        checkable: bool = False,
+        checked: bool = False,
+    ) -> QAction:
+        i18n = get_i18n()
+        icons = get_icon_manager()
+        label = i18n.t(text_key, default=default_text)
+        act = QAction(icons.get_icon(icon_name), label, self)
+        if tooltip_key is not None:
+            act.setToolTip(i18n.t(tooltip_key, default=default_tooltip or default_text))
+        if checkable:
+            act.setCheckable(True)
+            act.setChecked(checked)
+        self._icon_bindings.append((act, icon_name))
+        return act
+
+    def _refresh_action_icons(self) -> None:
+        icons = get_icon_manager()
+        for act, icon_name in self._icon_bindings:
+            act.setIcon(icons.get_icon(icon_name))
+
     def _build_actions(self) -> None:
-        self.action_open_image = QAction("Open Image...", self)
+        self.action_open_image = self._make_action(
+            "importer.action.open_image",
+            "Open Image...",
+            "file_open",
+            tooltip_key="importer.action.open_image_tooltip",
+            default_tooltip="Open an overhead slot car track image or diagram",
+        )
         self.action_open_image.setShortcut("Ctrl+O")
         self.action_open_image.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
         self.action_open_image.triggered.connect(self.open_image_dialog)
 
-        self.action_save_track = QAction("Save Track JSON...", self)
+        self.action_save_track = self._make_action(
+            "importer.action.save_track",
+            "Save Track JSON...",
+            "file_save",
+            tooltip_key="importer.action.save_track_tooltip",
+            default_tooltip="Save the fitted layout as a ModuSlot Track JSON file",
+        )
         self.action_save_track.setShortcut("Ctrl+S")
         self.action_save_track.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
         self.action_save_track.triggered.connect(self.save_track_dialog)
 
-        self.action_extract = QAction("Extract Track", self)
+        self.action_extract = self._make_action(
+            "importer.action.extract",
+            "Extract Track",
+            "calibrate_sensors",
+            tooltip_key="importer.action.extract_tooltip",
+            default_tooltip="Segment the track surface and extract its centerline",
+        )
         self.action_extract.triggered.connect(self.run_extract)
 
-        self.action_fit = QAction("Fit Parts", self)
+        self.action_fit = self._make_action(
+            "importer.action.fit",
+            "Fit Parts",
+            "track_designer",
+            tooltip_key="importer.action.fit_tooltip",
+            default_tooltip="Fit catalog straights and curves onto the extracted centerline",
+        )
         self.action_fit.triggered.connect(self.run_fit)
 
-        self.action_send_designer = QAction("Send to Track Designer", self)
+        self.action_send_designer = self._make_action(
+            "importer.action.send_designer",
+            "Send to Track Designer",
+            "send",
+            tooltip_key="importer.action.send_designer_tooltip",
+            default_tooltip="Open the fitted track layout in Track Designer",
+        )
         self.action_send_designer.triggered.connect(self.export_to_track_designer)
 
-        self.action_fit_view = QAction("Fit View", self)
+        self.action_fit_view = self._make_action(
+            "importer.action.fit_view",
+            "Fit View",
+            "zoom_fit",
+            tooltip_key="importer.action.fit_view_tooltip",
+            default_tooltip="Zoom canvas to fit the entire track image",
+        )
         self.action_fit_view.triggered.connect(self.canvas.zoom_to_fit)
 
         # Mutually exclusive canvas tool group
         self.tool_group = QActionGroup(self)
         self.tool_group.setExclusive(True)
 
-        self.action_tool_pan = self._make_tool_action("Pan", TOOL_PAN, checked=True)
-        self.action_tool_perspective = self._make_tool_action("Perspective", TOOL_PERSPECTIVE)
-        self.action_tool_ruler = self._make_tool_action("Ruler", TOOL_RULER)
-        self.action_tool_brush = self._make_tool_action("Brush", TOOL_BRUSH)
-        self.action_tool_eraser = self._make_tool_action("Eraser", TOOL_ERASER)
-        self.action_tool_centerline = self._make_tool_action("Edit Line", TOOL_CENTERLINE)
+        self.action_tool_pan = self._make_tool_action(
+            "importer.tool.pan",
+            "Pan",
+            "tool_select",
+            TOOL_PAN,
+            tooltip_key="importer.tool.pan_tooltip",
+            default_tooltip="Pan and inspect the overhead track image",
+            checked=True,
+        )
+        self.action_tool_perspective = self._make_tool_action(
+            "importer.tool.perspective",
+            "Perspective",
+            "vector-polygon",
+            TOOL_PERSPECTIVE,
+            tooltip_key="importer.tool.perspective_tooltip",
+            default_tooltip="Click 4 corners to straighten an angled photo or crop a diagram",
+        )
+        self.action_tool_ruler = self._make_tool_action(
+            "importer.tool.ruler",
+            "Ruler",
+            "tool_ruler",
+            TOOL_RULER,
+            tooltip_key="importer.tool.ruler_tooltip",
+            default_tooltip="Drag between two known points to calibrate real-world scale",
+        )
+        self.action_tool_brush = self._make_tool_action(
+            "importer.tool.brush",
+            "Brush",
+            "tool_draw",
+            TOOL_BRUSH,
+            tooltip_key="importer.tool.brush_tooltip",
+            default_tooltip="Paint missing track surface onto the segmentation mask",
+        )
+        self.action_tool_eraser = self._make_tool_action(
+            "importer.tool.eraser",
+            "Eraser",
+            "delete",
+            TOOL_ERASER,
+            tooltip_key="importer.tool.eraser_tooltip",
+            default_tooltip="Erase shadows, clutter, or sidebars from the segmentation mask",
+        )
+        self.action_tool_centerline = self._make_tool_action(
+            "importer.tool.centerline",
+            "Edit Line",
+            "edit-3",
+            TOOL_CENTERLINE,
+            tooltip_key="importer.tool.centerline_tooltip",
+            default_tooltip="Drag extracted centerline waypoints to refine the path",
+        )
 
         # Layer visibility toggles
-        self.action_toggle_mask = QAction("Mask", self)
-        self.action_toggle_mask.setCheckable(True)
-        self.action_toggle_mask.setChecked(True)
+        self.action_toggle_mask = self._make_action(
+            "importer.layer.mask",
+            "Mask",
+            "filter",
+            tooltip_key="importer.layer.mask_tooltip",
+            default_tooltip="Toggle segmentation mask overlay visibility",
+            checkable=True,
+            checked=True,
+        )
         self.action_toggle_mask.toggled.connect(
             lambda checked: self.canvas.set_layer_visibility(mask=checked)
         )
 
-        self.action_toggle_centerline = QAction("Centerline", self)
-        self.action_toggle_centerline.setCheckable(True)
-        self.action_toggle_centerline.setChecked(True)
+        self.action_toggle_centerline = self._make_action(
+            "importer.layer.centerline",
+            "Centerline",
+            "view_2d",
+            tooltip_key="importer.layer.centerline_tooltip",
+            default_tooltip="Toggle extracted centerline overlay visibility",
+            checkable=True,
+            checked=True,
+        )
         self.action_toggle_centerline.toggled.connect(
             lambda checked: self.canvas.set_layer_visibility(centerline=checked)
         )
 
-        self.action_toggle_fitted = QAction("Parts", self)
-        self.action_toggle_fitted.setCheckable(True)
-        self.action_toggle_fitted.setChecked(True)
+        self.action_toggle_fitted = self._make_action(
+            "importer.layer.fitted",
+            "Parts",
+            "parts_manager",
+            tooltip_key="importer.layer.fitted_tooltip",
+            default_tooltip="Toggle fitted catalog track pieces overlay visibility",
+            checkable=True,
+            checked=True,
+        )
         self.action_toggle_fitted.toggled.connect(
             lambda checked: self.canvas.set_layer_visibility(fitted=checked)
         )
 
-    def _make_tool_action(self, label: str, mode: str, *, checked: bool = False) -> QAction:
-        act = QAction(label, self)
-        act.setCheckable(True)
-        act.setChecked(checked)
+        get_icon_manager().icons_updated.connect(self._refresh_action_icons)
+
+    def _make_tool_action(
+        self,
+        text_key: str,
+        default_text: str,
+        icon_name: str,
+        mode: str,
+        *,
+        tooltip_key: str,
+        default_tooltip: str,
+        checked: bool = False,
+    ) -> QAction:
+        act = self._make_action(
+            text_key,
+            default_text,
+            icon_name,
+            tooltip_key=tooltip_key,
+            default_tooltip=default_tooltip,
+            checkable=True,
+            checked=checked,
+        )
         act.triggered.connect(lambda _c=False, m=mode: self.canvas.set_tool_mode(m))
         self.tool_group.addAction(act)
         return act
@@ -185,12 +331,13 @@ class ImporterView(BaseView):
 
     def get_menu_actions(self) -> dict[str, list[QAction]]:
         """Return contextual ``File`` and ``Tools`` menu actions."""
+        i18n = get_i18n()
         return {
-            "File": [
+            i18n.t("importer.menu.file", default="File"): [
                 self.action_open_image,
                 self.action_save_track,
             ],
-            "Tools": [
+            i18n.t("importer.menu.tools", default="Tools"): [
                 self.action_extract,
                 self.action_fit,
                 self.action_send_designer,
@@ -205,23 +352,42 @@ class ImporterView(BaseView):
         """Load an overhead track image file into engine and canvas."""
         if not isinstance(self._engine, ImporterEngine):
             return False
+        i18n = get_i18n()
         try:
             self._engine.load_image(path)
         except Exception as exc:
-            self._emit_toast("Track Importer", f"Could not load image: {exc}", "error")
+            self._emit_toast(
+                i18n.t("importer.toast.title", default="Track Importer"),
+                i18n.t(
+                    "importer.toast.load_failed",
+                    default="Could not load image: {error}",
+                    error=str(exc),
+                ),
+                "error",
+            )
             return False
         if self._engine.raw_bgr is not None:
             self.canvas.set_background_image(self._engine.raw_bgr)
-        self.dock.lbl_extract_info.setText(f"Loaded: {path.name}. Click Extract Track.")
+        self.dock.lbl_extract_info.setText(
+            i18n.t(
+                "importer.dock.loaded_image",
+                default="Loaded: {name}. Click Extract Track.",
+                name=path.name,
+            )
+        )
         return True
 
     def open_image_dialog(self) -> bool:
         """Prompt the user to pick a track image file."""
+        i18n = get_i18n()
         file_path, _ = QFileDialog.getOpenFileName(
             self,
-            "Open Overhead Track Image",
+            i18n.t("importer.dialog.open_image_title", default="Open Overhead Track Image"),
             "",
-            "Images (*.png *.jpg *.jpeg *.bmp *.webp);;All Files (*)",
+            i18n.t(
+                "importer.dialog.open_image_filter",
+                default="Images (*.png *.jpg *.jpeg *.bmp *.webp);;All Files (*)",
+            ),
         )
         if not file_path:
             return False
@@ -268,10 +434,14 @@ class ImporterView(BaseView):
 
     def _on_perspective_quad_changed(self, quad: PerspectiveQuad) -> None:
         if isinstance(self._engine, ImporterEngine):
+            i18n = get_i18n()
             self._engine.set_perspective_quad(quad)
             self._emit_toast(
-                "Track Importer",
-                "Perspective quad set. Click Extract Track to warp and segment.",
+                i18n.t("importer.toast.title", default="Track Importer"),
+                i18n.t(
+                    "importer.toast.perspective_set",
+                    default="Perspective quad set. Click Extract Track to warp and segment.",
+                ),
                 "info",
             )
 
@@ -313,7 +483,12 @@ class ImporterView(BaseView):
             self.dock.tabs.setCurrentIndex(1)
 
     def _on_engine_error(self, message: str) -> None:
-        self._emit_toast("Track Importer", message, "warning")
+        i18n = get_i18n()
+        self._emit_toast(
+            i18n.t("importer.toast.title", default="Track Importer"),
+            message,
+            "warning",
+        )
 
     # ------------------------------------------------------------------
     # Export & Track Designer Hand-Off
@@ -323,11 +498,15 @@ class ImporterView(BaseView):
         """Serialize fitted layout and emit ``EventBus.module_switch_requested``."""
         if not isinstance(self._engine, ImporterEngine):
             return None
+        i18n = get_i18n()
         payload = self._engine.export_handoff_payload()
         if payload is None:
             self._emit_toast(
-                "Track Importer",
-                "Fit catalog parts before sending to Track Designer.",
+                i18n.t("importer.toast.title", default="Track Importer"),
+                i18n.t(
+                    "importer.toast.fit_before_designer",
+                    default="Fit catalog parts before sending to Track Designer.",
+                ),
                 "warning",
             )
             return None
@@ -338,43 +517,76 @@ class ImporterView(BaseView):
 
     def save_track_dialog(self) -> bool:
         """Save the fitted track layout to ``~/.moduslot/documents/tracks/`` or chosen path."""
+        i18n = get_i18n()
         if not isinstance(self._engine, ImporterEngine) or self._engine.solve_result is None:
-            self._emit_toast("Track Importer", "Fit parts before saving a track.", "warning")
+            self._emit_toast(
+                i18n.t("importer.toast.title", default="Track Importer"),
+                i18n.t(
+                    "importer.toast.fit_before_save",
+                    default="Fit parts before saving a track.",
+                ),
+                "warning",
+            )
             return False
         default_dir = paths.get_tracks_dir()
         default_dir.mkdir(parents=True, exist_ok=True)
         stem = self._engine.image_path.stem if self._engine.image_path else "imported_track"
         file_path, _ = QFileDialog.getSaveFileName(
             self,
-            "Save ModuSlot Track JSON",
+            i18n.t("importer.dialog.save_track_title", default="Save ModuSlot Track JSON"),
             str(default_dir / f"{stem}.json"),
-            "ModuSlot Track (*.json)",
+            i18n.t("importer.dialog.save_track_filter", default="ModuSlot Track (*.json)"),
         )
         if not file_path:
             return False
         self._engine.save_track(Path(file_path))
-        self._emit_toast("Track Importer", f"Saved track to {Path(file_path).name}", "success")
+        self._emit_toast(
+            i18n.t("importer.toast.title", default="Track Importer"),
+            i18n.t(
+                "importer.toast.saved_track",
+                default="Saved track to {name}",
+                name=Path(file_path).name,
+            ),
+            "success",
+        )
         return True
 
     def export_bom_dialog(self, fmt: str = "csv") -> bool:
         """Prompt user to export the itemized Bill of Materials as CSV or JSON."""
         if not isinstance(self._engine, ImporterEngine) or self._engine.solve_result is None:
             return False
+        i18n = get_i18n()
         ext = "json" if fmt.lower() == "json" else "csv"
-        filt = "JSON (*.json)" if ext == "json" else "CSV (*.csv)"
+        filt = (
+            i18n.t("importer.dialog.export_bom_json_filter", default="JSON (*.json)")
+            if ext == "json"
+            else i18n.t("importer.dialog.export_bom_csv_filter", default="CSV (*.csv)")
+        )
         default_dir = paths.get_exports_dir()
         default_dir.mkdir(parents=True, exist_ok=True)
         stem = self._engine.image_path.stem if self._engine.image_path else "imported_bom"
         file_path, _ = QFileDialog.getSaveFileName(
             self,
-            f"Export Bill of Materials ({ext.upper()})",
+            i18n.t(
+                "importer.dialog.export_bom_title",
+                default="Export Bill of Materials ({ext})",
+                ext=ext.upper(),
+            ),
             str(default_dir / f"{stem}_bom.{ext}"),
             filt,
         )
         if not file_path:
             return False
         self._engine.export_bom(Path(file_path), fmt=ext)
-        self._emit_toast("Track Importer", f"Exported BOM to {Path(file_path).name}", "success")
+        self._emit_toast(
+            i18n.t("importer.toast.title", default="Track Importer"),
+            i18n.t(
+                "importer.toast.exported_bom",
+                default="Exported BOM to {name}",
+                name=Path(file_path).name,
+            ),
+            "success",
+        )
         return True
 
     def _emit_toast(self, title: str, message: str, level: str) -> None:
@@ -394,10 +606,14 @@ class ImporterView(BaseView):
         """Prompt to save, discard, or cancel when unsaved fitted edits exist."""
         if not self.is_dirty():
             return True
+        i18n = get_i18n()
         reply = QMessageBox.question(
             self,
-            "Unsaved Track Import",
-            "You have unsaved imported track changes. Save before closing?",
+            i18n.t("importer.dialog.unsaved_title", default="Unsaved Track Import"),
+            i18n.t(
+                "importer.dialog.unsaved_message",
+                default="You have unsaved imported track changes. Save before closing?",
+            ),
             (
                 QMessageBox.StandardButton.Save
                 | QMessageBox.StandardButton.Discard

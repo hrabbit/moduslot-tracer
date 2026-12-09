@@ -110,6 +110,9 @@ Include scoped guidelines for `agy` at the root of the plugin repository:
 - Keep all edits strictly inside the plugin repository (do not touch installed `moduslot` packages).
 - Isolate all tests with `tmp_path` / `monkeypatch` rather than `~/.moduslot/`.
 - Use ModuSlot QSS CSS variables (`var(--bg-surface)`, `var(--text-primary)`) rather than hardcoded hex colors, and return a fresh widget on every `get_preferences_widget()` call.
+- Declare a valid `IconManager` `icon` token in `<module_id>/module.json` whenever `"has_view": true` so the 56px sidebar and Preferences list display a proper icon.
+- Ensure every toolbar `QAction` returned by `get_toolbar_actions()` (and any custom toolbar button) sets **both** an `IconManager` icon and a translated `i18n.t(...)` text label so `ToolButtonIconOnly`, `ToolButtonTextOnly`, and `ToolButtonTextBesideIcon` modes all render cleanly.
+- Route **all** user-facing strings (menus, toolbar actions, dock titles, form labels, buttons, tooltips, dialogs, preferences, status badges, and help topic titles) through `<module_id>/i18n/en.json` and `self.context.i18n.t(...)` / `get_i18n().t(...)`—never hardcode raw UI text literals.
 - Require `ruff check .`, `ruff format --check .`, and `QT_QPA_PLATFORM=offscreen pytest` (`>= 90%` coverage) before committing.
 
 ### 5.2 `pyproject.toml` (Place at Repo Root)
@@ -169,7 +172,8 @@ CREATE TABLE IF NOT EXISTS plugin_records (
 ```json
 {
   "my_plugin.title": "My Plugin",
-  "my_plugin.dock_title": "My Plugin Properties"
+  "my_plugin.dock_title": "My Plugin Properties",
+  "my_plugin.settings_title": "My Plugin settings"
 }
 ```
 
@@ -261,10 +265,13 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path) -> None:
 
 ---
 
-## 6. Agent Bootstrapping Checklist
+## 6. Agent Bootstrapping & Compliance Checklist
 
-When handing a fresh directory to `agy`, confirm these four items are present before starting:
-1. `docs/ModuSlot_Module_Developer_Handbook_v1.0.5.md` and this guide in `docs/`.
-2. `AGENTS.md` and `pyproject.toml` at the repository root.
-3. `.venv/` activated with `moduslot`, `pytest`, `pytest-qt`, `pytest-cov`, and `ruff` installed.
-4. `QT_QPA_PLATFORM=offscreen pytest` passes on the initial scaffold before any feature work begins.
+When handing a fresh directory to `agy` (and before submitting a module), confirm these items are satisfied:
+1. `docs/ModuSlot_Module_Developer_Handbook_v1.0.5.md` and this guide are present in `docs/`.
+2. `AGENTS.md` and `pyproject.toml` exist at the repository root.
+3. `.venv/` is activated with `moduslot`, `pytest`, `pytest-qt`, `pytest-cov`, and `ruff` installed.
+4. `QT_QPA_PLATFORM=offscreen pytest`, `ruff check .`, and `ruff format --check .` pass on the initial scaffold before feature work begins.
+5. `icon` is set to a valid `IconManager` token in `<module_id>/module.json` whenever `"has_view": true`.
+6. Every toolbar `QAction` returned by `get_toolbar_actions()` provides **both** an `IconManager` icon and an `i18n.t(...)` translated text label for `ToolButtonIconOnly`, `ToolButtonTextOnly`, and `ToolButtonTextBesideIcon` parity.
+7. All user-facing strings are stored in `<module_id>/i18n/en.json` and resolved via `self.context.i18n.t(...)` / `get_i18n().t(...)` with no hardcoded UI text literals.

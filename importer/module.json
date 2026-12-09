@@ -5,7 +5,7 @@
   "api_version": "1.0.0",
   "description": "Convert overhead slot car track images and diagrams into ModuSlot catalog parts.",
   "author": "Third-Party Developer",
-  "icon": "puzzle",
+  "icon": "file_open",
   "entry_point": "importer.module:ImporterModule",
   "has_view": true,
   "dependencies": {

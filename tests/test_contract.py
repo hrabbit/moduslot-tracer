@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 from pathlib import Path
 
 from moduslot.core import paths
@@ -11,7 +12,11 @@ from moduslot.core.config import ConfigManager
 from moduslot.modules.base import BaseModule, ModuleMetadata
 from moduslot.services.db import DatabaseManager
 from moduslot.services.event_bus import EventBus
+from moduslot.ui.icons import get_icon_manager
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QWidget
+
+_I18N_KEY_RE = re.compile(r"""["'](importer\.[a-z0-9_.]+)["']""")
 
 
 def _load_manifest() -> dict[str, object]:
@@ -39,6 +44,39 @@ def test_manifest_and_entry_point_valid() -> None:
     cls = getattr(py_mod, class_name)
     assert isinstance(cls, type)
     assert issubclass(cls, BaseModule)
+
+
+def test_manifest_sidebar_icon_valid(qtbot) -> None:
+    """When has_view is true, module.json defines a valid IconManager sidebar icon token."""
+    del qtbot
+    data = _load_manifest()
+    assert data.get("has_view") is True
+    icon_name = data.get("icon")
+    assert isinstance(icon_name, str) and icon_name.strip()
+    icons = get_icon_manager()
+    assert icons.has_icon(icon_name) is True
+    assert not icons.get_icon(icon_name).isNull()
+
+
+def test_i18n_en_json_covers_all_referenced_keys() -> None:
+    """importer/i18n/en.json parses cleanly and defines every importer.* key used in code."""
+    pkg_dir = Path(__file__).resolve().parents[1] / "importer"
+    en_path = pkg_dir / "i18n" / "en.json"
+    catalog = json.loads(en_path.read_text(encoding="utf-8"))
+    assert isinstance(catalog, dict)
+    assert len(catalog) > 0
+
+    referenced: set[str] = set()
+    for py_file in pkg_dir.glob("*.py"):
+        text = py_file.read_text(encoding="utf-8")
+        for match in _I18N_KEY_RE.findall(text):
+            # Ignore module entry-point / python import paths
+            if match in {"importer.module"}:
+                continue
+            referenced.add(match)
+
+    missing = sorted(referenced - set(catalog.keys()))
+    assert missing == [], f"Missing i18n keys in importer/i18n/en.json: {missing}"
 
 
 def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
@@ -90,8 +128,17 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
         assert isinstance(dock_title, str) and dock_title
         assert isinstance(dock_widget, QWidget)
 
+        # Toolbar Icon & Text Parity check
         toolbar_actions = mod.get_toolbar_actions()
-        assert len(toolbar_actions) >= 10
+        non_sep = [a for a in toolbar_actions if isinstance(a, QAction) and not a.isSeparator()]
+        assert len(non_sep) >= 10
+        for act in non_sep:
+            assert not act.icon().isNull(), f"Toolbar action {act.text()!r} is missing an icon"
+            assert bool(act.text().strip()), "Toolbar action is missing a text label"
+            assert bool(act.toolTip().strip()), f"Toolbar action {act.text()!r} is missing tooltip"
+
+        # Trigger IconManager theme re-tint signal to verify refresh hook
+        get_icon_manager().icons_updated.emit()
 
         prefs_a = mod.get_preferences_widget(config_manager=cfg)
         prefs_b = mod.get_preferences_widget(config_manager=cfg)

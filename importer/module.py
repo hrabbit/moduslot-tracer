@@ -37,22 +37,31 @@ class ImporterSummaryCard(QWidget):
         super().__init__(parent)
         self.setObjectName("ImporterSummaryCard")
         self._event_bus = event_bus if event_bus is not None else get_event_bus()
+        i18n = get_i18n()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
-        title = QLabel("Track Image Importer", self)
+        title = QLabel(i18n.t("importer.card.title", default="Track Image Importer"), self)
         title.setProperty("role", "card_title")
         layout.addWidget(title)
 
-        word = "import" if import_count == 1 else "imports"
-        subtitle = QLabel(f"{import_count} {word} completed", self)
+        sub_key = (
+            "importer.card.subtitle_one" if import_count == 1 else "importer.card.subtitle_many"
+        )
+        sub_default = (
+            "{count} import completed" if import_count == 1 else "{count} imports completed"
+        )
+        subtitle = QLabel(i18n.t(sub_key, default=sub_default, count=import_count), self)
         subtitle.setProperty("role", "muted")
         layout.addWidget(subtitle)
         layout.addStretch(1)
 
-        btn = QPushButton("Import Track Image", self)
+        btn = QPushButton(
+            i18n.t("importer.card.open_button", default="Import Track Image"),
+            self,
+        )
         btn.setObjectName("btn_open_importer")
         btn.setProperty("role", "quick_launch")
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -144,7 +153,8 @@ class ImporterModule(BaseModule):
     def get_dock_panel(self) -> tuple[str, QWidget | None]:
         """Return ``(title, widget)`` for the shell's right properties dock."""
         if isinstance(self._view, ImporterView) and shiboken6.isValid(self._view.dock):
-            return ("Track Image Importer", self._view.dock)
+            title = get_i18n().t("importer.dock_title", default="Track Image Importer")
+            return (title, self._view.dock)
         return ("", None)
 
     def get_toolbar_actions(self) -> list[QAction | QWidget]:
@@ -168,7 +178,7 @@ class ImporterModule(BaseModule):
         return ImporterPreferencesWidget(config_manager=config_manager, parent=parent)
 
     def get_default_config(self) -> dict[str, Any]:
-        """Return default configuration values under ``importer.*``."""
+        """Return default configuration values under ``importer``."""
         return dict(DEFAULT_IMPORTER_CONFIG)
 
     def get_dashboard_widget(self) -> QWidget | None:

@@ -88,7 +88,7 @@ The table below defines each manifest field and its runtime validation behavior 
 | `url` | `string` | No | `null` | Optional `https://` or `http://` URL to the project owner's homepage or GitHub repository, rendered as a clickable link in `Preferences -> Installed Modules`. |
 | `update_url` | `string` | No | `null` | Optional `https://` URL pointing to a JSON version manifest (or remote `module.json`) for on-demand SemVer update checks. |
 | `entry_point` | `string` | Yes | — | Python import path in `package.module:ClassName` format pointing to a `BaseModule` subclass. |
-| `icon` | `string` | No | `"puzzle"` | Icon token resolved by `IconManager` for the 56px sidebar and Preferences list. |
+| `icon` | `string` | Required if `has_view` is `true` | `"puzzle"` | Valid `IconManager` icon token for the 56px left sidebar and Preferences list. **Mandatory** for all modules with `"has_view": true`; `"puzzle"` remains the runtime fallback if omitted or when `"has_view": false`. |
 | `has_view` | `boolean` | No | `true` | Set to `false` for headless background/hardware modules with no central canvas. |
 | `dependencies` | `object` | No | `{}` | Hard peer-module requirements mapped to SemVer constraint strings. |
 | `soft_dependencies` | `object` | No | `{}` | Optional peer-module integrations mapped to SemVer constraint strings. |
@@ -196,9 +196,17 @@ def get_toolbar_actions(self) -> list[QAction | QWidget]:
     return []
 ```
 
-To keep the toolbar responsive across user preferences (`ToolButtonIconOnly`, `ToolButtonTextOnly`, `ToolButtonTextBesideIcon`) and theme swaps:
+To keep the toolbar responsive across user preferences (`ToolButtonIconOnly`, `ToolButtonTextOnly`, `ToolButtonTextBesideIcon`) and theme swaps, every toolbar `QAction` (and any custom toolbar button) **must** provide **both**:
 
-* Return `QAction` objects with icons fetched from `IconManager` so wireframe icons re-tint automatically on Dark/Light/High-Contrast theme changes.
+1. **An `IconManager` icon**: Fetch wireframe icons from `IconManager` so they re-tint automatically on Dark/Light/High-Contrast theme changes.
+2. **A descriptive, translated text label**: Resolve the label via `self.context.i18n.t("<module_id>.<key>", default="...")` (or `get_i18n().t(...)`).
+
+Omitting either icon or text breaks user toolbar display preferences:
+* `ToolButtonIconOnly` renders a blank button if the icon is missing.
+* `ToolButtonTextOnly` renders a blank button if the text label is missing.
+* `ToolButtonTextBesideIcon` requires both icon and text to render cleanly.
+
+Additional toolbar guidelines:
 * Use `QAction.setCheckable(True)` with an exclusive `QActionGroup` (or a segmented `QButtonGroup` pill widget) for mutually exclusive tool modes such as `[ Select | Draw ]` or `[ 2D | 3D | Split ]`.
 * Insert separator actions (`sep = QAction(self); sep.setSeparator(True)`) to group related controls cleanly.
 
@@ -351,7 +359,7 @@ Modules communicating with external hardware or microcontrollers publish and sub
 
 ModuSlot decouples user-facing text and visual styling from module code so third-party plugins inherit active translations and Dark/Light/High-Contrast themes automatically:
 
-* **Translations**: Bundle `i18n/en.json` inside your module directory and look up user-facing strings via `self.context.i18n.t("my_module.key", default="Fallback")`. The lookup hierarchy checks `~/.moduslot/languages/<lang>/overrides.json`, then module dictionaries, then English fallbacks.
+* **Mandatory Translations (`i18n`)**: **All** user-facing strings—including menu items, toolbar actions, dock panel titles, form labels, buttons, tooltips, dialogs, status badges, preferences controls, and dynamic help topic titles—**must** be defined in `<module_id>/i18n/en.json` and resolved via `self.context.i18n.t("<module_id>.<key>", default="...")` (or `get_i18n().t("<module_id>.<key>", default="...")`). Never hardcode user-facing text as raw string literals in UI code. The lookup hierarchy checks `~/.moduslot/languages/<lang>/overrides.json`, then module dictionaries, then English fallbacks.
 * **Theming**: Never hardcode hex colors (`#0B0F19`, `#FFFFFF`) in widget stylesheets. Use semantic object names (`setObjectName(...)`) and QSS CSS variables (`var(--bg-canvas)`, `var(--bg-surface)`, `var(--bg-card)`, `var(--border-subtle)`, `var(--text-primary)`, `var(--text-secondary)`, `var(--accent)`), and reconnect/refresh custom painted `QGraphicsScene` items on `ThemeManager.theme_changed`.
 
 ---
