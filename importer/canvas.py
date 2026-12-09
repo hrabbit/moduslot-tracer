@@ -7,7 +7,7 @@ import math
 import cv2
 import numpy as np
 import shiboken6
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -70,6 +70,7 @@ class ImporterCanvas(QGraphicsView):
 
     perspective_quad_changed = Signal(object)
     ruler_measured = Signal(float, float, float, float)
+    brush_stroke_started = Signal()
     brush_applied = Signal(float, float, int, bool)
     centerline_edited = Signal(list)
 
@@ -83,6 +84,7 @@ class ImporterCanvas(QGraphicsView):
         )
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+        self.setMouseTracking(True)
 
         self._tool_mode: str = TOOL_PAN
         self._brush_radius_px: int = 12
@@ -94,6 +96,7 @@ class ImporterCanvas(QGraphicsView):
         self._fitted_group: QGraphicsItemGroup | None = None
         self._quad_group: QGraphicsItemGroup | None = None
         self._ruler_item: QGraphicsLineItem | None = None
+        self._brush_cursor_item: QGraphicsEllipseItem | None = None
 
         self._quad_points: list[tuple[float, float]] = []
         self._ruler_start: tuple[float, float] | None = None
@@ -120,15 +123,62 @@ class ImporterCanvas(QGraphicsView):
         if mode == TOOL_PAN:
             self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
             self.setCursor(Qt.CursorShape.OpenHandCursor)
+            self._hide_brush_cursor()
+        elif mode in {TOOL_BRUSH, TOOL_ERASER}:
+            self.setDragMode(QGraphicsView.DragMode.NoDrag)
+            self.setCursor(Qt.CursorShape.BlankCursor)
+            self._update_brush_cursor_style()
         else:
             self.setDragMode(QGraphicsView.DragMode.NoDrag)
             self.setCursor(Qt.CursorShape.CrossCursor)
+            self._hide_brush_cursor()
         if mode == TOOL_PERSPECTIVE:
             self._quad_points.clear()
             self._redraw_quad()
 
     def set_brush_radius(self, radius_px: int) -> None:
         self._brush_radius_px = max(2, int(radius_px))
+        if self._brush_cursor_item is not None and shiboken6.isValid(self._brush_cursor_item):
+            center = self._brush_cursor_item.rect().center()
+            r = float(self._brush_radius_px)
+            self._brush_cursor_item.setRect(center.x() - r, center.y() - r, r * 2.0, r * 2.0)
+
+    def _ensure_brush_cursor_item(self) -> QGraphicsEllipseItem:
+        if self._brush_cursor_item is None or not shiboken6.isValid(self._brush_cursor_item):
+            r = float(self._brush_radius_px)
+            item = QGraphicsEllipseItem(-r, -r, r * 2.0, r * 2.0)
+            item.setZValue(60)
+            item.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+            self._scene.addItem(item)
+            self._brush_cursor_item = item
+        return self._brush_cursor_item
+
+    def _update_brush_cursor_style(self) -> None:
+        item = self._ensure_brush_cursor_item()
+        color = QColor(239, 68, 68) if self._tool_mode == TOOL_ERASER else QColor(34, 197, 94)
+        pen = QPen(color, 1.8)
+        pen.setCosmetic(True)
+        item.setPen(pen)
+
+    def _move_brush_cursor(self, x: float, y: float) -> None:
+        item = self._ensure_brush_cursor_item()
+        self._update_brush_cursor_style()
+        r = float(self._brush_radius_px)
+        item.setRect(x - r, y - r, r * 2.0, r * 2.0)
+        item.setVisible(True)
+
+    def _hide_brush_cursor(self) -> None:
+        if self._brush_cursor_item is not None and shiboken6.isValid(self._brush_cursor_item):
+            self._brush_cursor_item.setVisible(False)
+
+    def set_display_mask(self, mask: np.ndarray | None) -> None:
+        """Replace the live display mask overlay (used by Undo/Redo and Clear Brush)."""
+        if mask is None:
+            return
+        self._display_mask = mask.copy()
+        if self._mask_item is not None and shiboken6.isValid(self._mask_item):
+            self._mask_item.setPixmap(mask_to_overlay_pixmap(self._display_mask))
+            self._mask_item.setVisible(self._show_mask)
 
     def _safe_remove_item(self, item: object | None) -> None:
         if item is not None and shiboken6.isValid(item):
@@ -141,6 +191,7 @@ class ImporterCanvas(QGraphicsView):
         self._fitted_group = None
         self._quad_group = None
         self._ruler_item = None
+        self._brush_cursor_item = None
 
     def set_image_opacity(self, opacity: float) -> None:
         self._image_opacity = max(0.0, min(1.0, float(opacity)))
@@ -421,9 +472,11 @@ class ImporterCanvas(QGraphicsView):
             return
 
         if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER}:
+            self.brush_stroke_started.emit()
             self._painting = True
             self._last_brush_pt = (x, y)
             erase = self._tool_mode == TOOL_ERASER
+            self._move_brush_cursor(x, y)
             self._paint_live_mask(x, y, self._brush_radius_px, erase=erase)
             self.brush_applied.emit(x, y, self._brush_radius_px, erase)
             return
@@ -457,11 +510,13 @@ class ImporterCanvas(QGraphicsView):
             self._ruler_item.setLine(self._ruler_start[0], self._ruler_start[1], x, y)
             return
 
-        if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER} and self._painting:
-            erase = self._tool_mode == TOOL_ERASER
-            self._paint_live_mask(x, y, self._brush_radius_px, erase=erase)
-            self._last_brush_pt = (x, y)
-            self.brush_applied.emit(x, y, self._brush_radius_px, erase)
+        if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER}:
+            self._move_brush_cursor(x, y)
+            if self._painting:
+                erase = self._tool_mode == TOOL_ERASER
+                self._paint_live_mask(x, y, self._brush_radius_px, erase=erase)
+                self._last_brush_pt = (x, y)
+                self.brush_applied.emit(x, y, self._brush_radius_px, erase)
             return
 
         if (
@@ -523,3 +578,7 @@ class ImporterCanvas(QGraphicsView):
             self._dragging_waypoint = None
             self._last_drag_pt = None
             self.centerline_edited.emit(list(self._centerline_pts))
+
+    def leaveEvent(self, event: QEvent) -> None:
+        self._hide_brush_cursor()
+        super().leaveEvent(event)

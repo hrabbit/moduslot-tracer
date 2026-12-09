@@ -11,7 +11,7 @@ from moduslot.modules.base import BaseEngine, BaseView
 from moduslot.services.event_bus import EventBus
 from moduslot.ui.icons import get_icon_manager
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QActionGroup
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QVBoxLayout, QWidget
 
 from importer.canvas import (
@@ -108,6 +108,32 @@ class ImporterView(BaseView):
         self.action_save_track.setShortcut("Ctrl+S")
         self.action_save_track.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
         self.action_save_track.triggered.connect(self.save_track_dialog)
+
+        self.action_undo = self._make_action(
+            "importer.action.undo",
+            "Undo Brush",
+            "undo",
+            tooltip_key="importer.action.undo_tooltip",
+            default_tooltip="Undo the last mask brush or eraser stroke (Ctrl+Z)",
+        )
+        self.action_undo.setShortcut(QKeySequence.StandardKey.Undo)
+        self.action_undo.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        self.action_undo.setEnabled(False)
+        self.action_undo.triggered.connect(self.undo_brush)
+
+        self.action_redo = self._make_action(
+            "importer.action.redo",
+            "Redo Brush",
+            "redo",
+            tooltip_key="importer.action.redo_tooltip",
+            default_tooltip="Redo the previously undone brush or eraser stroke (Ctrl+Y)",
+        )
+        self.action_redo.setShortcuts(
+            [QKeySequence.StandardKey.Redo, QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")]
+        )
+        self.action_redo.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        self.action_redo.setEnabled(False)
+        self.action_redo.triggered.connect(self.redo_brush)
 
         self.action_extract = self._make_action(
             "importer.action.extract",
@@ -272,6 +298,7 @@ class ImporterView(BaseView):
             eng.solve_ready.connect(self._on_solve_ready)
             eng.busy_changed.connect(self.dock.set_busy)
             eng.error_occurred.connect(self._on_engine_error)
+            eng.undo_state_changed.connect(self._on_undo_state_changed)
 
         self.dock.brand_changed.connect(self._on_brand_changed)
         self.dock.system_changed.connect(self._on_system_changed)
@@ -289,6 +316,7 @@ class ImporterView(BaseView):
 
         self.canvas.perspective_quad_changed.connect(self._on_perspective_quad_changed)
         self.canvas.ruler_measured.connect(self._on_ruler_measured)
+        self.canvas.brush_stroke_started.connect(self._on_brush_stroke_started)
         self.canvas.brush_applied.connect(self._on_brush_applied)
         self.canvas.centerline_edited.connect(self._on_centerline_edited)
 
@@ -317,6 +345,8 @@ class ImporterView(BaseView):
             self.action_tool_ruler,
             self.action_tool_brush,
             self.action_tool_eraser,
+            self.action_undo,
+            self.action_redo,
             self.action_tool_centerline,
             sep2,
             self.action_toggle_mask,
@@ -330,12 +360,16 @@ class ImporterView(BaseView):
         ]
 
     def get_menu_actions(self) -> dict[str, list[QAction]]:
-        """Return contextual ``File`` and ``Tools`` menu actions."""
+        """Return contextual ``File``, ``Edit``, and ``Tools`` menu actions."""
         i18n = get_i18n()
         return {
             i18n.t("importer.menu.file", default="File"): [
                 self.action_open_image,
                 self.action_save_track,
+            ],
+            i18n.t("importer.menu.edit", default="Edit"): [
+                self.action_undo,
+                self.action_redo,
             ],
             i18n.t("importer.menu.tools", default="Tools"): [
                 self.action_extract,
@@ -454,6 +488,30 @@ class ImporterView(BaseView):
     def _on_clear_touchup(self) -> None:
         if isinstance(self._engine, ImporterEngine):
             self._engine.clear_touchup_masks()
+            if self._engine.extracted is not None:
+                self.canvas.set_display_mask(self._engine.extracted.mask)
+
+    def _on_brush_stroke_started(self) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.push_brush_undo_snapshot(self.canvas._display_mask)
+
+    def _on_undo_state_changed(self, can_undo: bool, can_redo: bool) -> None:
+        self.action_undo.setEnabled(bool(can_undo))
+        self.action_redo.setEnabled(bool(can_redo))
+
+    def undo_brush(self) -> None:
+        """Undo the last brush or eraser stroke and update the live canvas mask."""
+        if isinstance(self._engine, ImporterEngine):
+            restored = self._engine.undo_brush(self.canvas._display_mask)
+            if restored is not None:
+                self.canvas.set_display_mask(restored)
+
+    def redo_brush(self) -> None:
+        """Redo the last undone brush or eraser stroke and update the live canvas mask."""
+        if isinstance(self._engine, ImporterEngine):
+            restored = self._engine.redo_brush(self.canvas._display_mask)
+            if restored is not None:
+                self.canvas.set_display_mask(restored)
 
     def _on_ruler_measured(self, x0: float, y0: float, x1: float, y1: float) -> None:
         if isinstance(self._engine, ImporterEngine):

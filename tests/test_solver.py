@@ -199,3 +199,40 @@ def test_solver_handles_edge_cases_and_cancellation() -> None:
     assert res_cancel.success is False
     assert "cancelled" in (res_cancel.failure_reason or "").lower()
     assert assign_bridge_elevations([]) == 0
+
+
+def test_solver_places_at_most_one_powerbase_at_detected_location() -> None:
+    """Solver places at most one powerbase and snaps it to the detected powerbase location."""
+    adapter = CatalogAdapter()
+    base_parts = adapter.get_parts_for_system("scalextric_sport_132")
+    std_straight = next(
+        p for p in base_parts if p.is_straight and p.length_mm == pytest.approx(350.0)
+    )
+    from dataclasses import replace
+
+    arc_pro = replace(
+        std_straight,
+        part_number="C8435",
+        name="ARC PRO Digital Powerbase Straight",
+        category="Powerbase",
+        is_powerbase=True,
+    )
+    parts_with_pb = [*base_parts, arc_pro]
+
+    centerline = _oval_centerline_mm(straight_len=700.0, radius=312.0)
+    target_pb = (0.0, 312.0)  # Bottom straight midpoint
+    result = fit_track_parts(
+        centerline,
+        parts_with_pb,
+        brand_id="scalextric",
+        system_id="scalextric_sport_132",
+        is_closed=True,
+        powerbase_pos_mm=target_pb,
+        max_gap_mm=20.0,
+    )
+    assert result.success is True
+    pb_pieces = [p for p in result.pieces if p.part_number == "C8435"]
+    assert len(pb_pieces) == 1
+    pb = pb_pieces[0]
+    pb_mid_y = (pb.entry_world_pos[1] + pb.exit_world_pos[1]) * 0.5
+    assert pb_mid_y > 0.0  # Placed on the bottom straight near target_pb

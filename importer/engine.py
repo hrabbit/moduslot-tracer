@@ -82,6 +82,7 @@ class ImporterEngine(BaseEngine):
     solve_ready = Signal(object)
     dirty_changed = Signal(bool)
     busy_changed = Signal(bool)
+    undo_state_changed = Signal(bool, bool)
 
     def __init__(
         self,
@@ -101,6 +102,12 @@ class ImporterEngine(BaseEngine):
         self._segmentation = SegmentationConfig()
         self._add_mask: np.ndarray | None = None
         self._erase_mask: np.ndarray | None = None
+        self._mask_undo_stack: list[
+            tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]
+        ] = []
+        self._mask_redo_stack: list[
+            tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]
+        ] = []
 
         self._max_gap_mm: float = DEFAULT_MAX_GAP_MM
         self._max_angle_deg: float = DEFAULT_MAX_ANGLE_DEG
@@ -222,6 +229,9 @@ class ImporterEngine(BaseEngine):
         self._perspective_quad = None
         self._add_mask = None
         self._erase_mask = None
+        self._mask_undo_stack.clear()
+        self._mask_redo_stack.clear()
+        self.undo_state_changed.emit(False, False)
         self._extracted = None
         self._solve_result = None
         self.set_dirty(False)
@@ -236,6 +246,9 @@ class ImporterEngine(BaseEngine):
         self._perspective_quad = None
         self._add_mask = None
         self._erase_mask = None
+        self._mask_undo_stack.clear()
+        self._mask_redo_stack.clear()
+        self.undo_state_changed.emit(False, False)
         self._extracted = None
         self._solve_result = None
         self.set_dirty(False)
@@ -275,10 +288,66 @@ class ImporterEngine(BaseEngine):
             cv2.circle(self._erase_mask, center, r, 0, -1)
         self.set_dirty(True)
 
+    def can_undo_brush(self) -> bool:
+        """Return True if a brush/eraser stroke can be undone."""
+        return len(self._mask_undo_stack) > 0
+
+    def can_redo_brush(self) -> bool:
+        """Return True if an undone brush/eraser stroke can be redone."""
+        return len(self._mask_redo_stack) > 0
+
+    def push_brush_undo_snapshot(self, display_mask: np.ndarray | None = None) -> None:
+        """Record current touch-up & display mask state before starting a new brush stroke."""
+        snap = (
+            self._add_mask.copy() if self._add_mask is not None else None,
+            self._erase_mask.copy() if self._erase_mask is not None else None,
+            display_mask.copy() if display_mask is not None else None,
+        )
+        self._mask_undo_stack.append(snap)
+        if len(self._mask_undo_stack) > 50:
+            self._mask_undo_stack.pop(0)
+        self._mask_redo_stack.clear()
+        self.undo_state_changed.emit(True, False)
+
+    def undo_brush(self, current_display_mask: np.ndarray | None = None) -> np.ndarray | None:
+        """Undo the most recent brush/eraser stroke and return the restored display mask."""
+        if not self._mask_undo_stack:
+            return None
+        current_snap = (
+            self._add_mask.copy() if self._add_mask is not None else None,
+            self._erase_mask.copy() if self._erase_mask is not None else None,
+            current_display_mask.copy() if current_display_mask is not None else None,
+        )
+        self._mask_redo_stack.append(current_snap)
+        add_m, erase_m, disp_m = self._mask_undo_stack.pop()
+        self._add_mask = add_m
+        self._erase_mask = erase_m
+        self.undo_state_changed.emit(self.can_undo_brush(), self.can_redo_brush())
+        return disp_m
+
+    def redo_brush(self, current_display_mask: np.ndarray | None = None) -> np.ndarray | None:
+        """Redo the most recently undone brush/eraser stroke and return the display mask."""
+        if not self._mask_redo_stack:
+            return None
+        current_snap = (
+            self._add_mask.copy() if self._add_mask is not None else None,
+            self._erase_mask.copy() if self._erase_mask is not None else None,
+            current_display_mask.copy() if current_display_mask is not None else None,
+        )
+        self._mask_undo_stack.append(current_snap)
+        add_m, erase_m, disp_m = self._mask_redo_stack.pop()
+        self._add_mask = add_m
+        self._erase_mask = erase_m
+        self.undo_state_changed.emit(self.can_undo_brush(), self.can_redo_brush())
+        return disp_m
+
     def clear_touchup_masks(self) -> None:
-        """Clear all user brush/eraser mask overrides."""
+        """Clear all user brush/eraser mask overrides and undo/redo history."""
         self._add_mask = None
         self._erase_mask = None
+        self._mask_undo_stack.clear()
+        self._mask_redo_stack.clear()
+        self.undo_state_changed.emit(False, False)
 
     def update_centerline_px(self, points_px: list[tuple[float, float]]) -> None:
         """Replace extracted centerline waypoints after interactive editing."""
@@ -327,6 +396,7 @@ class ImporterEngine(BaseEngine):
             system_id=self._system_id,
             is_closed=self._extracted.is_closed,
             crossings=self._extracted.crossings,
+            powerbase_pos_mm=self._extracted.powerbase_pos_mm,
             max_gap_mm=self._max_gap_mm,
             max_angle_deg=self._max_angle_deg,
             beam_width=self._beam_width,
@@ -389,6 +459,7 @@ class ImporterEngine(BaseEngine):
         centerline = list(self._extracted.centerline_mm)
         is_closed = self._extracted.is_closed
         crossings = list(self._extracted.crossings)
+        powerbase_pos = self._extracted.powerbase_pos_mm
         parts = self._catalog.get_parts_for_system(self._system_id)
         brand_id = self._brand_id
         system_id = self._system_id
@@ -404,6 +475,7 @@ class ImporterEngine(BaseEngine):
                 system_id=system_id,
                 is_closed=is_closed,
                 crossings=crossings,
+                powerbase_pos_mm=powerbase_pos,
                 max_gap_mm=max_gap,
                 max_angle_deg=max_ang,
                 beam_width=bw,

@@ -9,7 +9,7 @@ import pytest
 from moduslot.core import paths
 from moduslot.services.db import DatabaseManager
 from moduslot.services.event_bus import EventBus
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
@@ -188,16 +188,31 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
 
         for mode in (TOOL_BRUSH, TOOL_ERASER):
             view.canvas.set_tool_mode(mode)
+            view.canvas.set_brush_radius(14)
             assert view.canvas._display_mask is not None
             before_nz = int((view.canvas._display_mask > 0).sum())
             _send_mouse(view.canvas, QMouseEvent.Type.MouseButtonPress, QPointF(80, 80))
             _send_mouse(view.canvas, QMouseEvent.Type.MouseMove, QPointF(90, 80))
             _send_mouse(view.canvas, QMouseEvent.Type.MouseButtonRelease, QPointF(90, 80))
+            assert view.canvas._brush_cursor_item is not None
+            assert view.canvas._brush_cursor_item.isVisible() is True
+            assert view.canvas._brush_cursor_item.rect().width() == pytest.approx(28.0)
             after_nz = int((view.canvas._display_mask > 0).sum())
             if mode == TOOL_BRUSH:
                 assert after_nz >= before_nz
             else:
                 assert after_nz <= before_nz
+
+        # Undo & Redo brush strokes
+        assert view.action_undo.isEnabled() is True
+        after_erase_nz = int((view.canvas._display_mask > 0).sum())
+        view.undo_brush()
+        assert view.action_redo.isEnabled() is True
+        view.redo_brush()
+        assert int((view.canvas._display_mask > 0).sum()) == after_erase_nz
+        view.canvas.leaveEvent(QEvent(QEvent.Type.Leave))
+        assert view.canvas._brush_cursor_item is not None
+        assert view.canvas._brush_cursor_item.isVisible() is False
 
         # Edit centerline waypoint drag (verify smooth soft-drag moves neighbors too)
         view.canvas.set_tool_mode(TOOL_CENTERLINE)

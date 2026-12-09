@@ -183,3 +183,8 @@ def test_real_sample_fixtures_extract_centerline(
     assert max(max(xs) - min(xs), max(ys) - min(ys)) >= min_span_px
     assert extracted.estimated_width_px > 5.0
     assert extracted.mm_per_px > 0.0
+    if filename == "track013.png":
+        assert extracted.powerbase_pos_px is not None
+        pb_x, pb_y = extracted.powerbase_pos_px
+        assert pb_x < 100.0
+        assert 200.0 <= pb_y <= 380.0

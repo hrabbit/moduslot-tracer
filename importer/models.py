@@ -51,6 +51,7 @@ class CatalogPart:
     exit_normal: tuple[float, float]
     boundary_polygon: tuple[tuple[float, float], ...] = ()
     lane_count: int = 2
+    is_powerbase: bool = False
     raw_def: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 
@@ -111,6 +112,8 @@ class ExtractedTrack:
     mm_per_px: float
     is_closed: bool
     crossings: list[CrossingPoint] = field(default_factory=list)
+    powerbase_pos_px: tuple[float, float] | None = None
+    powerbase_pos_mm: tuple[float, float] | None = None
     warnings: list[str] = field(default_factory=list)
 
 

@@ -318,12 +318,23 @@ def _normalize_raw_part(raw: dict[str, Any], default_system_id: str) -> CatalogP
     brand_id = str(raw.get("brand_id") or raw.get("brand") or "").strip().lower()
     system_id = str(raw.get("system_id") or default_system_id).strip()
 
+    elec = raw.get("electrical")
+    is_power_feed = isinstance(elec, dict) and bool(elec.get("is_power_feed", False))
+    name_lower = name.lower()
+    is_powerbase = (
+        is_power_feed
+        or "powerbase" in cat_lower
+        or "powerbase" in name_lower
+        or "power base" in name_lower
+        or "control unit" in name_lower
+    )
+
     return CatalogPart(
         part_number=part_number,
         name=name,
         brand_id=brand_id,
         system_id=system_id,
-        category="Straight" if is_straight else "Curve",
+        category="Powerbase" if is_powerbase else ("Straight" if is_straight else "Curve"),
         is_straight=is_straight,
         length_mm=length_mm,
         radius_mm=radius_mm,
@@ -337,6 +348,7 @@ def _normalize_raw_part(raw: dict[str, Any], default_system_id: str) -> CatalogP
         exit_normal=nrm1,
         boundary_polygon=tuple(poly_pts),
         lane_count=lane_count,
+        is_powerbase=is_powerbase,
         raw_def=raw,
     )
 

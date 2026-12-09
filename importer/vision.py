@@ -872,6 +872,99 @@ def trace_centerline_from_skeleton(
     return best_loop, best_closed, crossings_px
 
 
+def detect_powerbase_location(
+    mask: np.ndarray,
+    bgr: np.ndarray,
+    centerline_px: list[tuple[float, float]],
+    *,
+    estimated_width_px: float,
+    crossings_px: list[tuple[float, float]] | None = None,
+) -> tuple[float, float] | None:
+    """Detect a powerbase side-protrusion (e.g., ARC PRO box) along a straight track segment."""
+    n = len(centerline_px)
+    if n < 12 or estimated_width_px < 8.0:
+        return None
+
+    h, w = mask.shape[:2]
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    cross_pts = crossings_px or []
+    cross_excl = estimated_width_px * 1.8
+    max_ray = int(round(estimated_width_px * 1.75))
+
+    def _ray_extent(x0: float, y0: float, nx: float, ny: float) -> float:
+        dist = 0.0
+        for step in range(1, max_ray + 1):
+            px = int(round(x0 + nx * step))
+            py = int(round(y0 + ny * step))
+            if px < 0 or px >= w or py < 0 or py >= h or mask[py, px] == 0:
+                break
+            dist = float(step)
+        return dist
+
+    scores: list[tuple[int, float]] = []
+    for i in range(n):
+        x, y = centerline_px[i]
+        if any(math.hypot(x - cx, y - cy) < cross_excl for cx, cy in cross_pts):
+            continue
+        p_prev = centerline_px[(i - 3) % n]
+        p_next = centerline_px[(i + 3) % n]
+        p_mid = centerline_px[i]
+        v1x, v1y = p_mid[0] - p_prev[0], p_mid[1] - p_prev[1]
+        v2x, v2y = p_next[0] - p_mid[0], p_next[1] - p_mid[1]
+        m1, m2 = math.hypot(v1x, v1y), math.hypot(v2x, v2y)
+        if m1 < 1e-3 or m2 < 1e-3:
+            continue
+        dot = max(-1.0, min(1.0, (v1x * v2x + v1y * v2y) / (m1 * m2)))
+        if math.degrees(math.acos(dot)) > 16.0:
+            continue
+
+        tx, ty = (v1x / m1 + v2x / m2), (v1y / m1 + v2y / m2)
+        tm = math.hypot(tx, ty)
+        if tm < 1e-6:
+            continue
+        nx, ny = -ty / tm, tx / tm
+
+        left_ext = _ray_extent(x, y, nx, ny)
+        right_ext = _ray_extent(x, y, -nx, -ny)
+        hi_ext = max(left_ext, right_ext)
+        lo_ext = min(left_ext, right_ext)
+
+        # Asymmetric side protrusion: one side bulges past normal half-width while other stays ~0.5w
+        if (
+            0.30 * estimated_width_px <= lo_ext <= 0.72 * estimated_width_px
+            and 0.74 * estimated_width_px <= hi_ext <= 1.65 * estimated_width_px
+        ):
+            bulge_ratio = (hi_ext - lo_ext) / estimated_width_px
+            # Small bonus for high-contrast logo/writing on the powerbase roadbed
+            r_patch = max(3, int(round(estimated_width_px * 0.3)))
+            ix, iy = int(round(x)), int(round(y))
+            patch = gray[
+                max(0, iy - r_patch) : min(h, iy + r_patch),
+                max(0, ix - r_patch) : min(w, ix + r_patch),
+            ]
+            tex_bonus = float(np.std(patch)) / 100.0 if patch.size > 0 else 0.0
+            scores.append((i, bulge_ratio + 0.35 * tex_bonus))
+
+    if not scores:
+        return None
+
+    # Group contiguous index runs and pick the highest-scoring compact protrusion run
+    runs: list[list[tuple[int, float]]] = []
+    for item in scores:
+        if runs and item[0] <= runs[-1][-1][0] + 2:
+            runs[-1].append(item)
+        else:
+            runs.append([item])
+
+    # Prefer compact runs (>= 2 samples and <= 18 samples) over long aprons
+    viable = [r for r in runs if 2 <= len(r) <= 18]
+    if not viable:
+        viable = runs
+    best_run = max(viable, key=lambda r: sum(sc for _, sc in r))
+    mid_idx = best_run[len(best_run) // 2][0]
+    return centerline_px[mid_idx]
+
+
 def extract_track_from_image(
     bgr: np.ndarray,
     *,
@@ -951,6 +1044,18 @@ def extract_track_from_image(
         )
         for x, y in crossings_px
     ]
+    powerbase_px = detect_powerbase_location(
+        mask,
+        rectified,
+        centerline_px,
+        estimated_width_px=width_px,
+        crossings_px=crossings_px,
+    )
+    powerbase_mm = (
+        ((powerbase_px[0] - cx) * mm_per_px, (powerbase_px[1] - cy) * mm_per_px)
+        if powerbase_px is not None
+        else None
+    )
     if not is_closed:
         warnings.append(
             "Extracted centerline is not a closed loop; use Mask Brush or Edit Line to close gaps."
@@ -966,5 +1071,7 @@ def extract_track_from_image(
         mm_per_px=mm_per_px,
         is_closed=is_closed,
         crossings=crossings,
+        powerbase_pos_px=powerbase_px,
+        powerbase_pos_mm=powerbase_mm,
         warnings=warnings,
     )

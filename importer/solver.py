@@ -183,13 +183,93 @@ def _compute_local_midpoint(part: CatalogPart) -> tuple[float, float]:
 
 
 def _build_moves(parts: Sequence[CatalogPart]) -> list[_Move]:
+    """Build repeatable solver moves, strictly excluding powerbases so only one can be placed."""
     moves: list[_Move] = []
     for part in parts:
+        if part.is_powerbase:
+            continue
         mid = _compute_local_midpoint(part)
         moves.append(_Move(part=part, is_flipped=False, local_mid=mid))
         if not part.is_straight:
             moves.append(_Move(part=part, is_flipped=True, local_mid=mid))
     return moves
+
+
+def _inject_single_powerbase(
+    nodes: list[_ChainNode],
+    powerbase_parts: Sequence[CatalogPart],
+    powerbase_pos_mm: tuple[float, float] | None,
+) -> list[_ChainNode]:
+    """Replace at most one matching-length straight piece with a single catalog Powerbase."""
+    if not nodes or not powerbase_parts:
+        return nodes
+
+    # Prefer ARC PRO / digital powerbases if multiple exist in the catalog, else first matching
+    ordered_pbs = sorted(
+        powerbase_parts,
+        key=lambda p: (0 if "arc" in p.name.lower() else 1, -p.length_mm, p.part_number),
+    )
+
+    best_candidate: tuple[float, int, CatalogPart] | None = None
+    for idx, node in enumerate(nodes):
+        if not node.part.is_straight:
+            continue
+        mid_x = (node.entry_world[0] + node.exit_world[0]) * 0.5
+        mid_y = (node.entry_world[1] + node.exit_world[1]) * 0.5
+        dist = (
+            math.hypot(mid_x - powerbase_pos_mm[0], mid_y - powerbase_pos_mm[1])
+            if powerbase_pos_mm is not None
+            else float(idx)
+        )
+        for pb in ordered_pbs:
+            if abs(pb.length_mm - node.part.length_mm) <= 15.0:
+                if best_candidate is None or dist < best_candidate[0]:
+                    best_candidate = (dist, idx, pb)
+                break
+
+    if best_candidate is None:
+        return nodes
+
+    _dist, target_idx, pb_part = best_candidate
+    old = nodes[target_idx]
+    # Compute the incoming port normal from the entry->exit vector of the replaced straight
+    dx = old.exit_world[0] - old.entry_world[0]
+    dy = old.exit_world[1] - old.entry_world[1]
+    mag = math.hypot(dx, dy)
+    target_normal = (dx / mag, dy / mag) if mag > 1e-6 else old.exit_normal
+    pos, rot_deg = compute_mated_transform(
+        pb_part.entry_pos,
+        pb_part.entry_normal,
+        old.entry_world,
+        target_normal,
+        is_flipped=False,
+    )
+    exit_w = transform_local_point(
+        pb_part.exit_pos[0],
+        pb_part.exit_pos[1],
+        pos[0],
+        pos[1],
+        rot_deg,
+        is_flipped=False,
+    )
+    exit_n = transform_local_normal(
+        pb_part.exit_normal[0],
+        pb_part.exit_normal[1],
+        rot_deg,
+        is_flipped=False,
+    )
+    updated = list(nodes)
+    updated[target_idx] = _ChainNode(
+        part=pb_part,
+        is_flipped=False,
+        position=pos,
+        rotation_deg=rot_deg,
+        entry_world=old.entry_world,
+        exit_world=exit_w,
+        exit_normal=exit_n,
+        mid_err=old.mid_err,
+    )
+    return updated
 
 
 def _place_move(
@@ -397,6 +477,7 @@ def fit_track_parts(
     system_id: str,
     is_closed: bool = True,
     crossings: Sequence[CrossingPoint] = (),
+    powerbase_pos_mm: tuple[float, float] | None = None,
     max_gap_mm: float = DEFAULT_MAX_GAP_MM,
     max_angle_deg: float = DEFAULT_MAX_ANGLE_DEG,
     beam_width: int = DEFAULT_BEAM_WIDTH,
@@ -465,9 +546,26 @@ def fit_track_parts(
     start_pos = (float(xy[0, 0]), float(xy[0, 1]))
     start_normal = (float(tangents[0, 0]), float(tangents[0, 1]))
 
+    powerbase_parts = [p for p in parts if p.is_powerbase]
     moves = _build_moves(parts)
-    min_piece_len = min(p.length_mm for p in parts)
-    max_piece_len = max(p.length_mm for p in parts)
+    if not moves:
+        return SolveResult(
+            success=False,
+            is_closed=False,
+            pieces=[],
+            bom=[],
+            gap_mm=0.0,
+            angle_deflection_deg=0.0,
+            fitted_length_mm=0.0,
+            target_length_mm=total_len,
+            mean_deviation_mm=0.0,
+            bridge_count=0,
+            brand_id=brand_id,
+            system_id=system_id,
+            failure_reason=f"No repeatable straight/curve parts found for system '{system_id}'.",
+        )
+    min_piece_len = min(m.part.length_mm for m in moves)
+    max_piece_len = max(m.part.length_mm for m in moves)
     max_steps = min(220, int(total_len / max(30.0, min_piece_len)) + 16)
 
     beam: list[_BeamState] = [
@@ -612,6 +710,13 @@ def fit_track_parts(
             start_normal,
             max_gap_mm=max_gap_mm,
             max_angle_deg=max_angle_deg,
+        )
+
+    if powerbase_parts:
+        chosen_nodes = _inject_single_powerbase(
+            chosen_nodes,
+            powerbase_parts,
+            powerbase_pos_mm=powerbase_pos_mm,
         )
 
     # Compute final closure & deviation metrics
