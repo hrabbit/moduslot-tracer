@@ -102,12 +102,10 @@ class ImporterEngine(BaseEngine):
         self._segmentation = SegmentationConfig()
         self._add_mask: np.ndarray | None = None
         self._erase_mask: np.ndarray | None = None
-        self._mask_undo_stack: list[
-            tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]
-        ] = []
-        self._mask_redo_stack: list[
-            tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]
-        ] = []
+        self._undo_stack: list[dict[str, Any]] = []
+        self._redo_stack: list[dict[str, Any]] = []
+        self._manual_powerbase_px: tuple[float, float] | None = None
+        self._flipped_crossings: set[int] = set()
 
         self._max_gap_mm: float = DEFAULT_MAX_GAP_MM
         self._max_angle_deg: float = DEFAULT_MAX_ANGLE_DEG
@@ -229,8 +227,10 @@ class ImporterEngine(BaseEngine):
         self._perspective_quad = None
         self._add_mask = None
         self._erase_mask = None
-        self._mask_undo_stack.clear()
-        self._mask_redo_stack.clear()
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._manual_powerbase_px = None
+        self._flipped_crossings.clear()
         self.undo_state_changed.emit(False, False)
         self._extracted = None
         self._solve_result = None
@@ -246,8 +246,10 @@ class ImporterEngine(BaseEngine):
         self._perspective_quad = None
         self._add_mask = None
         self._erase_mask = None
-        self._mask_undo_stack.clear()
-        self._mask_redo_stack.clear()
+        self._undo_stack.clear()
+        self._redo_stack.clear()
+        self._manual_powerbase_px = None
+        self._flipped_crossings.clear()
         self.undo_state_changed.emit(False, False)
         self._extracted = None
         self._solve_result = None
@@ -289,55 +291,60 @@ class ImporterEngine(BaseEngine):
         self.set_dirty(True)
 
     def can_undo_brush(self) -> bool:
-        """Return True if a brush/eraser stroke can be undone."""
-        return len(self._mask_undo_stack) > 0
+        """Return True if an edit (brush or centerline) can be undone."""
+        return len(self._undo_stack) > 0
 
     def can_redo_brush(self) -> bool:
-        """Return True if an undone brush/eraser stroke can be redone."""
-        return len(self._mask_redo_stack) > 0
+        """Return True if an undone edit (brush or centerline) can be redone."""
+        return len(self._redo_stack) > 0
+
+    def _capture_snapshot(self, display_mask: np.ndarray | None = None) -> dict[str, Any]:
+        return {
+            "add_mask": self._add_mask.copy() if self._add_mask is not None else None,
+            "erase_mask": self._erase_mask.copy() if self._erase_mask is not None else None,
+            "display_mask": display_mask.copy() if display_mask is not None else None,
+            "centerline_px": (
+                list(self._extracted.centerline_px) if self._extracted is not None else None
+            ),
+        }
 
     def push_brush_undo_snapshot(self, display_mask: np.ndarray | None = None) -> None:
-        """Record current touch-up & display mask state before starting a new brush stroke."""
-        snap = (
-            self._add_mask.copy() if self._add_mask is not None else None,
-            self._erase_mask.copy() if self._erase_mask is not None else None,
-            display_mask.copy() if display_mask is not None else None,
-        )
-        self._mask_undo_stack.append(snap)
-        if len(self._mask_undo_stack) > 50:
-            self._mask_undo_stack.pop(0)
-        self._mask_redo_stack.clear()
+        """Record current mask & centerline state before starting a brush or centerline edit."""
+        self._undo_stack.append(self._capture_snapshot(display_mask))
+        if len(self._undo_stack) > 50:
+            self._undo_stack.pop(0)
+        self._redo_stack.clear()
         self.undo_state_changed.emit(True, False)
 
+    def push_centerline_undo_snapshot(self, display_mask: np.ndarray | None = None) -> None:
+        """Record current centerline & mask state before starting a centerline edit."""
+        self.push_brush_undo_snapshot(display_mask)
+
+    def _restore_snapshot(
+        self, snap: dict[str, Any]
+    ) -> tuple[np.ndarray | None, list[tuple[float, float]] | None]:
+        self._add_mask = snap["add_mask"]
+        self._erase_mask = snap["erase_mask"]
+        restored_cl: list[tuple[float, float]] | None = snap["centerline_px"]
+        if restored_cl is not None and self._extracted is not None:
+            self.update_centerline_px(restored_cl)
+        return snap["display_mask"], restored_cl
+
     def undo_brush(self, current_display_mask: np.ndarray | None = None) -> np.ndarray | None:
-        """Undo the most recent brush/eraser stroke and return the restored display mask."""
-        if not self._mask_undo_stack:
+        """Undo the most recent brush/centerline edit and return the restored display mask."""
+        if not self._undo_stack:
             return None
-        current_snap = (
-            self._add_mask.copy() if self._add_mask is not None else None,
-            self._erase_mask.copy() if self._erase_mask is not None else None,
-            current_display_mask.copy() if current_display_mask is not None else None,
-        )
-        self._mask_redo_stack.append(current_snap)
-        add_m, erase_m, disp_m = self._mask_undo_stack.pop()
-        self._add_mask = add_m
-        self._erase_mask = erase_m
+        self._redo_stack.append(self._capture_snapshot(current_display_mask))
+        disp_m, _cl = self._restore_snapshot(self._undo_stack.pop())
         self.undo_state_changed.emit(self.can_undo_brush(), self.can_redo_brush())
         return disp_m
 
     def redo_brush(self, current_display_mask: np.ndarray | None = None) -> np.ndarray | None:
-        """Redo the most recently undone brush/eraser stroke and return the display mask."""
-        if not self._mask_redo_stack:
+        """Redo the most recently undone brush/centerline edit and return restored display mask."""
+        if not self._redo_stack:
             return None
-        current_snap = (
-            self._add_mask.copy() if self._add_mask is not None else None,
-            self._erase_mask.copy() if self._erase_mask is not None else None,
-            current_display_mask.copy() if current_display_mask is not None else None,
-        )
-        self._mask_undo_stack.append(current_snap)
-        add_m, erase_m, disp_m = self._mask_redo_stack.pop()
-        self._add_mask = add_m
-        self._erase_mask = erase_m
+        self._undo_stack.append(self._capture_snapshot(current_display_mask))
+        disp_m, _cl = self._restore_snapshot(self._redo_stack.pop())
         self.undo_state_changed.emit(self.can_undo_brush(), self.can_redo_brush())
         return disp_m
 
@@ -345,9 +352,60 @@ class ImporterEngine(BaseEngine):
         """Clear all user brush/eraser mask overrides and undo/redo history."""
         self._add_mask = None
         self._erase_mask = None
-        self._mask_undo_stack.clear()
-        self._mask_redo_stack.clear()
+        self._undo_stack.clear()
+        self._redo_stack.clear()
         self.undo_state_changed.emit(False, False)
+
+    @property
+    def manual_powerbase_px(self) -> tuple[float, float] | None:
+        """Return user-locked powerbase image coordinates, or ``None`` if auto-detected."""
+        return self._manual_powerbase_px
+
+    @property
+    def flipped_crossings(self) -> set[int]:
+        """Return crossing indices whose Over/Under bridge elevation has been flipped."""
+        return set(self._flipped_crossings)
+
+    def set_manual_powerbase_px(self, x_px: float, y_px: float) -> None:
+        """Lock the powerbase location in image coordinates so fits do not recalculate it."""
+        self._manual_powerbase_px = (float(x_px), float(y_px))
+        if self._extracted is not None and self._extracted.centerline_px:
+            self._apply_locked_powerbase(self._extracted)
+        self.set_dirty(True)
+
+    def clear_manual_powerbase(self) -> None:
+        """Unlock the manual powerbase override and revert to auto-detection."""
+        self._manual_powerbase_px = None
+        self.set_dirty(True)
+
+    def toggle_crossing_flip(self, crossing_idx: int) -> bool:
+        """Flip Over/Under bridge deck order for ``crossing_idx`` and return new flip state."""
+        if crossing_idx in self._flipped_crossings:
+            self._flipped_crossings.remove(crossing_idx)
+            self.set_dirty(True)
+            return False
+        self._flipped_crossings.add(int(crossing_idx))
+        self.set_dirty(True)
+        return True
+
+    def get_min_curve_radius_mm(self) -> float:
+        """Return the tightest curve radius (mm) available in the active track system."""
+        parts = self._catalog.get_parts_for_system(self._system_id)
+        radii = [p.radius_mm for p in parts if not p.is_straight and p.radius_mm is not None]
+        return min(radii) if radii else 156.0
+
+    def _apply_locked_powerbase(self, extracted: ExtractedTrack) -> None:
+        """Apply user-locked powerbase coordinates onto ``extracted`` without recalculating."""
+        if self._manual_powerbase_px is None or not extracted.centerline_px:
+            return
+        px, py = self._manual_powerbase_px
+        cx = sum(p[0] for p in extracted.centerline_px) / len(extracted.centerline_px)
+        cy = sum(p[1] for p in extracted.centerline_px) / len(extracted.centerline_px)
+        extracted.powerbase_pos_px = (px, py)
+        extracted.powerbase_pos_mm = (
+            (px - cx) * extracted.mm_per_px,
+            (py - cy) * extracted.mm_per_px,
+        )
 
     def update_centerline_px(self, points_px: list[tuple[float, float]]) -> None:
         """Replace extracted centerline waypoints after interactive editing."""
@@ -360,6 +418,8 @@ class ImporterEngine(BaseEngine):
         self._extracted.centerline_mm = [
             ((x - cx) * mm_per_px, (y - cy) * mm_per_px) for x, y in points_px
         ]
+        if self._manual_powerbase_px is not None:
+            self._apply_locked_powerbase(self._extracted)
         self.set_dirty(True)
 
     def extract_sync(self) -> ExtractedTrack:
@@ -377,6 +437,7 @@ class ImporterEngine(BaseEngine):
             add_mask=self._add_mask,
             erase_mask=self._erase_mask,
         )
+        self._apply_locked_powerbase(extracted)
         self._extracted = extracted
         self._solve_result = None
         self.set_dirty(True)
@@ -388,6 +449,7 @@ class ImporterEngine(BaseEngine):
         if self._extracted is None or not self._extracted.centerline_mm:
             msg = "Extract a track centerline before fitting parts."
             raise RuntimeError(msg)
+        self._apply_locked_powerbase(self._extracted)
         parts = self._catalog.get_parts_for_system(self._system_id)
         result = fit_track_parts(
             self._extracted.centerline_mm,
@@ -396,6 +458,7 @@ class ImporterEngine(BaseEngine):
             system_id=self._system_id,
             is_closed=self._extracted.is_closed,
             crossings=self._extracted.crossings,
+            flipped_crossings=self._flipped_crossings,
             powerbase_pos_mm=self._extracted.powerbase_pos_mm,
             max_gap_mm=self._max_gap_mm,
             max_angle_deg=self._max_angle_deg,
@@ -456,9 +519,11 @@ class ImporterEngine(BaseEngine):
             self.error_occurred.emit("Extract a track centerline before fitting parts.")
             return
         self.wait_for_worker(1000)
+        self._apply_locked_powerbase(self._extracted)
         centerline = list(self._extracted.centerline_mm)
         is_closed = self._extracted.is_closed
         crossings = list(self._extracted.crossings)
+        flipped_crossings = set(self._flipped_crossings)
         powerbase_pos = self._extracted.powerbase_pos_mm
         parts = self._catalog.get_parts_for_system(self._system_id)
         brand_id = self._brand_id
@@ -475,6 +540,7 @@ class ImporterEngine(BaseEngine):
                 system_id=system_id,
                 is_closed=is_closed,
                 crossings=crossings,
+                flipped_crossings=flipped_crossings,
                 powerbase_pos_mm=powerbase_pos,
                 max_gap_mm=max_gap,
                 max_angle_deg=max_ang,
@@ -491,6 +557,7 @@ class ImporterEngine(BaseEngine):
         worker.start()
 
     def _on_worker_extraction_done(self, extracted: ExtractedTrack) -> None:
+        self._apply_locked_powerbase(extracted)
         self._extracted = extracted
         self._solve_result = None
         self.set_dirty(True)

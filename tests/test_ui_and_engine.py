@@ -10,7 +10,7 @@ from moduslot.core import paths
 from moduslot.services.db import DatabaseManager
 from moduslot.services.event_bus import EventBus
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QMouseEvent, QWheelEvent
+from PySide6.QtGui import QKeyEvent, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from importer.canvas import (
@@ -19,6 +19,7 @@ from importer.canvas import (
     TOOL_ERASER,
     TOOL_PAN,
     TOOL_PERSPECTIVE,
+    TOOL_POWERBASE,
     TOOL_RULER,
 )
 from importer.engine import ImporterEngine
@@ -214,9 +215,52 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
         assert view.canvas._brush_cursor_item is not None
         assert view.canvas._brush_cursor_item.isVisible() is False
 
-        # Edit centerline waypoint drag (verify smooth soft-drag moves neighbors too)
+        # Edit centerline: variable radius, right-click pins, straighten, smooth, undo/redo
         view.canvas.set_tool_mode(TOOL_CENTERLINE)
-        if engine.extracted and len(engine.extracted.centerline_px) > 5:
+        view.canvas.keyPressEvent(
+            QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_BracketRight, Qt.KeyboardModifier.NoModifier)
+        )
+        assert view.canvas.soft_drag_radius == 14
+        assert view.dock.soft_radius_spin.value() == 14
+        view.canvas.keyPressEvent(
+            QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_BracketLeft, Qt.KeyboardModifier.NoModifier)
+        )
+        assert view.canvas.soft_drag_radius == 12
+
+        if engine.extracted and len(engine.extracted.centerline_px) > 10:
+            # Right-click to pin two anchors and verify straighten_between_pins + smooth_centerline
+            p_a = view.canvas._centerline_pts[0]
+            p_b = view.canvas._centerline_pts[6]
+            _send_mouse(
+                view.canvas,
+                QMouseEvent.Type.MouseButtonPress,
+                QPointF(view.canvas.mapFromScene(QPointF(p_a[0], p_a[1]))),
+                button=Qt.MouseButton.RightButton,
+            )
+            _send_mouse(
+                view.canvas,
+                QMouseEvent.Type.MouseButtonPress,
+                QPointF(view.canvas.mapFromScene(QPointF(p_b[0], p_b[1]))),
+                button=Qt.MouseButton.RightButton,
+            )
+            assert len(view.canvas.pinned_indices) == 2
+
+            # Soft drag respects pinned anchor (pinned point 0 must not move)
+            pin0_idx = view.canvas.pinned_indices[0]
+            pin0_before = view.canvas._centerline_pts[pin0_idx]
+            view.canvas._apply_soft_centerline_drag(
+                (pin0_idx + 2) % len(view.canvas._centerline_pts), 8.0, 8.0
+            )
+            assert view.canvas._centerline_pts[pin0_idx] == pin0_before
+
+            # Straighten between pins, smooth, undo, redo, clear pins
+            assert view.canvas.straighten_between_pins() is True
+            assert view.canvas.smooth_centerline() is True
+            view.undo_brush()
+            view.redo_brush()
+            view.canvas.clear_pins()
+            assert view.canvas.pinned_indices == []
+
             before_pts = list(view.canvas._centerline_pts)
             view.canvas._apply_soft_centerline_drag(0, 10.0, 10.0)
             moved_count = sum(
@@ -232,6 +276,23 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
             _send_mouse(
                 view.canvas, QMouseEvent.Type.MouseButtonRelease, QPointF(vp.x() + 5, vp.y() + 5)
             )
+
+        # Manual Powerbase placement locks position across re-extracts; Auto Powerbase unlocks
+        view.canvas.set_tool_mode(TOOL_POWERBASE)
+        _send_mouse(view.canvas, QMouseEvent.Type.MouseButtonPress, QPointF(120, 90))
+        assert engine.manual_powerbase_px is not None
+        locked_pb = engine.manual_powerbase_px
+        re_ext = engine.extract_sync()
+        assert re_ext.powerbase_pos_px == locked_pb
+        view.dock.btn_auto_powerbase.click()
+        assert engine.manual_powerbase_px is None
+        engine.solve_sync()
+
+        # Crossing flip toggle
+        assert engine.toggle_crossing_flip(0) is True
+        assert 0 in engine.flipped_crossings
+        assert engine.toggle_crossing_flip(0) is False
+        assert 0 not in engine.flipped_crossings
 
         view.canvas.set_tool_mode(TOOL_PAN)
         wheel_ev = QWheelEvent(

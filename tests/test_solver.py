@@ -173,6 +173,23 @@ def test_fit_figure8_assigns_bridge_elevation() -> None:
     assert result.bridge_count >= 1
     assert any(p.z_index == 1 for p in result.pieces)
 
+    # Flipping crossing 0 elevates the opposite span instead
+    flipped_result = fit_track_parts(
+        centerline,
+        parts,
+        brand_id="scalextric",
+        system_id="scalextric_sport_132",
+        is_closed=True,
+        crossings=[CrossingPoint(x_mm=0.0, y_mm=0.0, x_px=240.0, y_px=130.0)],
+        flipped_crossings={0},
+        beam_width=12,
+    )
+    assert flipped_result.success is True
+    assert flipped_result.bridge_count >= 1
+    orig_elevated = {i for i, p in enumerate(result.pieces) if p.z_index == 1}
+    flip_elevated = {i for i, p in enumerate(flipped_result.pieces) if p.z_index == 1}
+    assert orig_elevated != flip_elevated
+
 
 def test_solver_handles_edge_cases_and_cancellation() -> None:
     """Solver fails gracefully on empty inputs, tiny paths, and cooperative cancellation."""

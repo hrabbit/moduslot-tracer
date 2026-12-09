@@ -8,6 +8,7 @@ from typing import Any
 from moduslot.core.i18n import get_i18n
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -59,6 +60,11 @@ class ImporterDock(QWidget):
     extract_requested = Signal()
     clear_perspective_requested = Signal()
     clear_touchup_requested = Signal()
+    soft_radius_changed = Signal(int)
+    straighten_pins_requested = Signal()
+    smooth_line_requested = Signal()
+    clear_pins_requested = Signal()
+    reset_powerbase_requested = Signal()
     fit_requested = Signal(float, int)
     send_to_designer_requested = Signal()
     save_track_requested = Signal()
@@ -195,6 +201,55 @@ class ImporterDock(QWidget):
         reset_row.addWidget(self.btn_clear_quad)
         reset_row.addWidget(self.btn_clear_mask)
         layout.addLayout(reset_row)
+
+        # Centerline sculpting & powerbase controls
+        line_form = QFormLayout()
+        self.soft_radius_spin = QSpinBox(tab)
+        self.soft_radius_spin.setRange(2, 40)
+        self.soft_radius_spin.setValue(12)
+        self.soft_radius_spin.valueChanged.connect(self.soft_radius_changed.emit)
+        line_form.addRow(
+            i18n.t("importer.dock.soft_radius", default="Line Drag Radius:"),
+            self.soft_radius_spin,
+        )
+        layout.addLayout(line_form)
+
+        line_row1 = QHBoxLayout()
+        self.btn_straighten_pins = QPushButton(
+            i18n.t("importer.dock.btn_straighten_pins", default="Straighten Pins"),
+            tab,
+        )
+        self.btn_straighten_pins.clicked.connect(self.straighten_pins_requested.emit)
+        self.btn_smooth_line = QPushButton(
+            i18n.t("importer.dock.btn_smooth_line", default="Smooth Line"),
+            tab,
+        )
+        self.btn_smooth_line.clicked.connect(self.smooth_line_requested.emit)
+        line_row1.addWidget(self.btn_straighten_pins)
+        line_row1.addWidget(self.btn_smooth_line)
+        layout.addLayout(line_row1)
+
+        line_row2 = QHBoxLayout()
+        self.btn_clear_pins = QPushButton(
+            i18n.t("importer.dock.btn_clear_pins", default="Clear Pins"),
+            tab,
+        )
+        self.btn_clear_pins.clicked.connect(self.clear_pins_requested.emit)
+        self.btn_auto_powerbase = QPushButton(
+            i18n.t("importer.dock.btn_auto_powerbase", default="Auto Powerbase"),
+            tab,
+        )
+        self.btn_auto_powerbase.clicked.connect(self.reset_powerbase_requested.emit)
+        line_row2.addWidget(self.btn_clear_pins)
+        line_row2.addWidget(self.btn_auto_powerbase)
+        layout.addLayout(line_row2)
+
+        self.chk_auto_fit = QCheckBox(
+            i18n.t("importer.dock.chk_auto_fit", default="Auto-Fit on Release"),
+            tab,
+        )
+        self.chk_auto_fit.setChecked(False)
+        layout.addWidget(self.chk_auto_fit)
 
         layout.addStretch(1)
         self.tabs.addTab(tab, i18n.t("importer.tab.calibrate", default="1. Calibrate"))

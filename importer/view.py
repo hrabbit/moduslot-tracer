@@ -20,6 +20,7 @@ from importer.canvas import (
     TOOL_ERASER,
     TOOL_PAN,
     TOOL_PERSPECTIVE,
+    TOOL_POWERBASE,
     TOOL_RULER,
     ImporterCanvas,
 )
@@ -222,7 +223,20 @@ class ImporterView(BaseView):
             "edit-3",
             TOOL_CENTERLINE,
             tooltip_key="importer.tool.centerline_tooltip",
-            default_tooltip="Drag extracted centerline waypoints to refine the path",
+            default_tooltip=(
+                "Drag centerline (Shift+Wheel or [/] adjusts radius, "
+                "Right-click pins, click crossing to flip Over/Under)"
+            ),
+        )
+        self.action_tool_powerbase = self._make_tool_action(
+            "importer.tool.powerbase",
+            "Powerbase",
+            "power_overlay",
+            TOOL_POWERBASE,
+            tooltip_key="importer.tool.powerbase_tooltip",
+            default_tooltip=(
+                "Click on the track to pin the single Powerbase location (locked across re-fits)"
+            ),
         )
 
         # Layer visibility toggles
@@ -308,6 +322,11 @@ class ImporterView(BaseView):
         self.dock.extract_requested.connect(self.run_extract)
         self.dock.clear_perspective_requested.connect(self._on_clear_perspective)
         self.dock.clear_touchup_requested.connect(self._on_clear_touchup)
+        self.dock.soft_radius_changed.connect(self.canvas.set_soft_drag_radius)
+        self.dock.straighten_pins_requested.connect(self.canvas.straighten_between_pins)
+        self.dock.smooth_line_requested.connect(self.canvas.smooth_centerline)
+        self.dock.clear_pins_requested.connect(self.canvas.clear_pins)
+        self.dock.reset_powerbase_requested.connect(self._on_reset_powerbase)
         self.dock.fit_requested.connect(self._on_fit_requested)
         self.dock.send_to_designer_requested.connect(self.export_to_track_designer)
         self.dock.save_track_requested.connect(self.save_track_dialog)
@@ -318,7 +337,11 @@ class ImporterView(BaseView):
         self.canvas.ruler_measured.connect(self._on_ruler_measured)
         self.canvas.brush_stroke_started.connect(self._on_brush_stroke_started)
         self.canvas.brush_applied.connect(self._on_brush_applied)
+        self.canvas.centerline_stroke_started.connect(self._on_centerline_stroke_started)
         self.canvas.centerline_edited.connect(self._on_centerline_edited)
+        self.canvas.crossing_flip_requested.connect(self._on_crossing_flip_requested)
+        self.canvas.powerbase_placed.connect(self._on_powerbase_placed)
+        self.canvas.soft_radius_changed.connect(self._sync_soft_radius_spin)
 
     def refresh_catalog_selectors(self) -> None:
         """Populate brand and track-system dropdowns from ``ImporterEngine.catalog``."""
@@ -328,6 +351,7 @@ class ImporterView(BaseView):
         self.dock.populate_brands(brands, self._engine.brand_id)
         systems = self._engine.catalog.get_systems(self._engine.brand_id)
         self.dock.populate_systems(systems, self._engine.system_id)
+        self.canvas.set_min_curve_radius_mm(self._engine.get_min_curve_radius_mm())
 
     def get_toolbar_actions(self) -> list[QAction]:
         """Return ordered actions for the shell's top button bar."""
@@ -348,6 +372,7 @@ class ImporterView(BaseView):
             self.action_undo,
             self.action_redo,
             self.action_tool_centerline,
+            self.action_tool_powerbase,
             sep2,
             self.action_toggle_mask,
             self.action_toggle_centerline,
@@ -454,6 +479,7 @@ class ImporterView(BaseView):
     def _on_system_changed(self, system_id: str) -> None:
         if isinstance(self._engine, ImporterEngine):
             self._engine.set_track_system(self._engine.brand_id, system_id)
+            self.canvas.set_min_curve_radius_mm(self._engine.get_min_curve_radius_mm())
 
     def _on_segmentation_changed(self, mode: str, offset: int, morph_k: int) -> None:
         if isinstance(self._engine, ImporterEngine):
@@ -495,23 +521,77 @@ class ImporterView(BaseView):
         if isinstance(self._engine, ImporterEngine):
             self._engine.push_brush_undo_snapshot(self.canvas._display_mask)
 
+    def _on_centerline_stroke_started(self) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.push_centerline_undo_snapshot(self.canvas._display_mask)
+
     def _on_undo_state_changed(self, can_undo: bool, can_redo: bool) -> None:
         self.action_undo.setEnabled(bool(can_undo))
         self.action_redo.setEnabled(bool(can_redo))
 
     def undo_brush(self) -> None:
-        """Undo the last brush or eraser stroke and update the live canvas mask."""
+        """Undo the last brush or centerline edit and refresh canvas overlays."""
         if isinstance(self._engine, ImporterEngine):
             restored = self._engine.undo_brush(self.canvas._display_mask)
             if restored is not None:
                 self.canvas.set_display_mask(restored)
+            if self._engine.extracted is not None:
+                self.canvas.set_centerline_pts(self._engine.extracted.centerline_px)
 
     def redo_brush(self) -> None:
-        """Redo the last undone brush or eraser stroke and update the live canvas mask."""
+        """Redo the last undone brush or centerline edit and refresh canvas overlays."""
         if isinstance(self._engine, ImporterEngine):
             restored = self._engine.redo_brush(self.canvas._display_mask)
             if restored is not None:
                 self.canvas.set_display_mask(restored)
+            if self._engine.extracted is not None:
+                self.canvas.set_centerline_pts(self._engine.extracted.centerline_px)
+
+    def _sync_soft_radius_spin(self, radius: int) -> None:
+        self.dock.soft_radius_spin.blockSignals(True)
+        self.dock.soft_radius_spin.setValue(radius)
+        self.dock.soft_radius_spin.blockSignals(False)
+
+    def _on_crossing_flip_requested(self, crossing_idx: int) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.toggle_crossing_flip(crossing_idx)
+            self.canvas.set_flipped_crossings(self._engine.flipped_crossings)
+            if self.dock.chk_auto_fit.isChecked():
+                self.run_fit()
+
+    def _on_powerbase_placed(self, x_px: float, y_px: float) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            i18n = get_i18n()
+            self._engine.set_manual_powerbase_px(x_px, y_px)
+            self.canvas.set_powerbase_marker((x_px, y_px), locked=True)
+            self._emit_toast(
+                i18n.t("importer.toast.title", default="Track Importer"),
+                i18n.t(
+                    "importer.dock.pb_locked",
+                    default="Powerbase locked at ({x:.0f}, {y:.0f})",
+                    x=x_px,
+                    y=y_px,
+                ),
+                "info",
+            )
+            if self.dock.chk_auto_fit.isChecked():
+                self.run_fit()
+
+    def _on_reset_powerbase(self) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            i18n = get_i18n()
+            self._engine.clear_manual_powerbase()
+            auto_pos = (
+                self._engine.extracted.powerbase_pos_px
+                if self._engine.extracted is not None
+                else None
+            )
+            self.canvas.set_powerbase_marker(auto_pos, locked=False)
+            self._emit_toast(
+                i18n.t("importer.toast.title", default="Track Importer"),
+                i18n.t("importer.dock.pb_auto", default="Powerbase unlocked (auto-detect)."),
+                "info",
+            )
 
     def _on_ruler_measured(self, x0: float, y0: float, x1: float, y1: float) -> None:
         if isinstance(self._engine, ImporterEngine):
@@ -529,8 +609,17 @@ class ImporterView(BaseView):
     def _on_centerline_edited(self, points_px: list[tuple[float, float]]) -> None:
         if isinstance(self._engine, ImporterEngine):
             self._engine.update_centerline_px(points_px)
+            if self.dock.chk_auto_fit.isChecked():
+                self.run_fit()
 
     def _on_extraction_ready(self, extracted: ExtractedTrack) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self.canvas.set_min_curve_radius_mm(self._engine.get_min_curve_radius_mm())
+            self.canvas.set_flipped_crossings(self._engine.flipped_crossings)
+            self.canvas.set_powerbase_marker(
+                extracted.powerbase_pos_px,
+                locked=self._engine.manual_powerbase_px is not None,
+            )
         self.canvas.display_extracted(extracted)
         self.dock.update_extraction_summary(extracted)
 

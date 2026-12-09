@@ -337,12 +337,17 @@ def _segments_intersect(
 def assign_bridge_elevations(
     pieces: list[FittedPiece],
     crossings: Sequence[CrossingPoint] = (),
+    flipped_crossings: Sequence[int] | set[int] = (),
 ) -> int:
-    """Detect crossing non-adjacent pieces and assign ``z_index = 1`` to upper bridge spans."""
+    """Detect crossing non-adjacent pieces and assign ``z_index = 1`` to upper bridge spans.
+
+    Indices in ``flipped_crossings`` invert which span is elevated (Over vs. Under).
+    """
     n = len(pieces)
     if n < 6:
         return 0
 
+    flipped_set = set(flipped_crossings)
     elevated: set[int] = set()
     bridge_pairs = 0
     for i in range(n):
@@ -358,20 +363,37 @@ def assign_bridge_elevations(
                 p_j.entry_world_pos,
                 p_j.exit_world_pos,
             )
-            if not intersects and crossings:
-                mid_i = (
-                    (p_i.entry_world_pos[0] + p_i.exit_world_pos[0]) * 0.5,
-                    (p_i.entry_world_pos[1] + p_i.exit_world_pos[1]) * 0.5,
-                )
-                mid_j = (
-                    (p_j.entry_world_pos[0] + p_j.exit_world_pos[0]) * 0.5,
-                    (p_j.entry_world_pos[1] + p_j.exit_world_pos[1]) * 0.5,
-                )
-                if math.hypot(mid_i[0] - mid_j[0], mid_i[1] - mid_j[1]) < 95.0:
+            matched_crossing_idx: int | None = None
+            mid_i = (
+                (p_i.entry_world_pos[0] + p_i.exit_world_pos[0]) * 0.5,
+                (p_i.entry_world_pos[1] + p_i.exit_world_pos[1]) * 0.5,
+            )
+            mid_j = (
+                (p_j.entry_world_pos[0] + p_j.exit_world_pos[0]) * 0.5,
+                (p_j.entry_world_pos[1] + p_j.exit_world_pos[1]) * 0.5,
+            )
+            if crossings:
+                mid_x = (mid_i[0] + mid_j[0]) * 0.5
+                mid_y = (mid_i[1] + mid_j[1]) * 0.5
+                best_c_dist = float("inf")
+                for c_idx, cp in enumerate(crossings):
+                    d = math.hypot(mid_x - cp.x_mm, mid_y - cp.y_mm)
+                    if d < best_c_dist:
+                        best_c_dist = d
+                        matched_crossing_idx = c_idx
+                if not intersects and math.hypot(mid_i[0] - mid_j[0], mid_i[1] - mid_j[1]) < 95.0:
                     intersects = True
-            if intersects and j not in elevated:
-                elevated.add(j)
-                bridge_pairs += 1
+
+            if intersects:
+                is_flipped = (
+                    matched_crossing_idx in flipped_set
+                    if matched_crossing_idx is not None
+                    else bridge_pairs in flipped_set
+                )
+                chosen_idx = i if is_flipped else j
+                if chosen_idx not in elevated:
+                    elevated.add(chosen_idx)
+                    bridge_pairs += 1
 
     for idx in elevated:
         pieces[idx].z_index = 1
@@ -477,6 +499,7 @@ def fit_track_parts(
     system_id: str,
     is_closed: bool = True,
     crossings: Sequence[CrossingPoint] = (),
+    flipped_crossings: Sequence[int] | set[int] = (),
     powerbase_pos_mm: tuple[float, float] | None = None,
     max_gap_mm: float = DEFAULT_MAX_GAP_MM,
     max_angle_deg: float = DEFAULT_MAX_ANGLE_DEG,
@@ -775,7 +798,11 @@ def fit_track_parts(
         last_p.connected_ports[last_p.exit_port_id] = (first_p.instance_id, first_p.entry_port_id)
         first_p.connected_ports[first_p.entry_port_id] = (last_p.instance_id, last_p.exit_port_id)
 
-    bridge_count = assign_bridge_elevations(fitted_pieces, crossings=crossings)
+    bridge_count = assign_bridge_elevations(
+        fitted_pieces,
+        crossings=crossings,
+        flipped_crossings=flipped_crossings,
+    )
 
     # Aggregate BOM
     counts = Counter(p.part_number for p in fitted_pieces)
