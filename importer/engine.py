@@ -123,6 +123,7 @@ class ImporterEngine(BaseEngine):
     def teardown(self) -> None:
         """Cancel active worker thread and release references."""
         self.wait_for_worker(2000)
+        self._worker = None
         self._history.set_connection(None)
         super().teardown()
 
@@ -371,7 +372,7 @@ class ImporterEngine(BaseEngine):
                 erase_mask=erase_m,
             )
 
-        worker = _ImportWorker("extract", _work, self)
+        worker = _ImportWorker("extract", _work)
         worker.extraction_done.connect(self._on_worker_extraction_done)
         worker.failed.connect(self._on_worker_failed)
         worker.finished.connect(self._on_worker_finished)
@@ -409,7 +410,7 @@ class ImporterEngine(BaseEngine):
                 cancel_check=is_cancelled,
             )
 
-        worker = _ImportWorker("solve", _work, self)
+        worker = _ImportWorker("solve", _work)
         worker.solve_done.connect(self._on_worker_solve_done)
         worker.failed.connect(self._on_worker_failed)
         worker.finished.connect(self._on_worker_finished)
