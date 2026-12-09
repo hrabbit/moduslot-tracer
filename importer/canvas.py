@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
 import shiboken6
@@ -96,8 +98,11 @@ class ImporterCanvas(QGraphicsView):
         self._quad_points: list[tuple[float, float]] = []
         self._ruler_start: tuple[float, float] | None = None
         self._painting: bool = False
+        self._last_brush_pt: tuple[float, float] | None = None
+        self._display_mask: np.ndarray | None = None
         self._centerline_pts: list[tuple[float, float]] = []
         self._dragging_waypoint: int | None = None
+        self._last_drag_pt: tuple[float, float] | None = None
         self._last_extracted: ExtractedTrack | None = None
 
         self._show_image = True
@@ -173,6 +178,9 @@ class ImporterCanvas(QGraphicsView):
         self._reset_scene_refs()
         self._quad_points.clear()
         self._centerline_pts.clear()
+        self._display_mask = None
+        self._last_brush_pt = None
+        self._last_drag_pt = None
         self._last_extracted = None
 
     def set_background_image(self, bgr: np.ndarray) -> None:
@@ -183,6 +191,10 @@ class ImporterCanvas(QGraphicsView):
         self._image_item.setZValue(0)
         self._image_item.setOpacity(self._image_opacity)
         self._image_item.setVisible(self._show_image)
+        self._display_mask = np.zeros(bgr.shape[:2], dtype=np.uint8)
+        self._mask_item = self._scene.addPixmap(mask_to_overlay_pixmap(self._display_mask))
+        self._mask_item.setZValue(10)
+        self._mask_item.setVisible(self._show_mask)
         self._scene.setSceneRect(QRectF(pix.rect()))
         self.zoom_to_fit()
 
@@ -199,7 +211,8 @@ class ImporterCanvas(QGraphicsView):
         self._image_item.setVisible(self._show_image)
         self._scene.setSceneRect(QRectF(pix.rect()))
 
-        mask_pix = mask_to_overlay_pixmap(extracted.mask)
+        self._display_mask = extracted.mask.copy()
+        mask_pix = mask_to_overlay_pixmap(self._display_mask)
         self._mask_item = self._scene.addPixmap(mask_pix)
         self._mask_item.setZValue(10)
         self._mask_item.setVisible(self._show_mask)
@@ -207,6 +220,28 @@ class ImporterCanvas(QGraphicsView):
         self._centerline_pts = list(extracted.centerline_px)
         self._redraw_centerline(extracted)
         self.zoom_to_fit()
+
+    def _paint_live_mask(
+        self,
+        x: float,
+        y: float,
+        radius_px: int,
+        *,
+        erase: bool,
+    ) -> None:
+        """Immediately update the live green mask overlay under the mouse cursor."""
+        if self._display_mask is None:
+            return
+        pt = (int(round(x)), int(round(y)))
+        color = 0 if erase else 255
+        r = max(2, int(radius_px))
+        if self._last_brush_pt is not None:
+            prev = (int(round(self._last_brush_pt[0])), int(round(self._last_brush_pt[1])))
+            cv2.line(self._display_mask, prev, pt, color, thickness=r * 2)
+        cv2.circle(self._display_mask, pt, r, color, -1)
+        if self._mask_item is not None and shiboken6.isValid(self._mask_item):
+            self._mask_item.setPixmap(mask_to_overlay_pixmap(self._display_mask))
+            self._mask_item.setVisible(self._show_mask)
 
     def _redraw_centerline(self, extracted: ExtractedTrack | None = None) -> None:
         self._safe_remove_item(self._centerline_group)
@@ -387,19 +422,23 @@ class ImporterCanvas(QGraphicsView):
 
         if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER}:
             self._painting = True
-            self.brush_applied.emit(x, y, self._brush_radius_px, self._tool_mode == TOOL_ERASER)
+            self._last_brush_pt = (x, y)
+            erase = self._tool_mode == TOOL_ERASER
+            self._paint_live_mask(x, y, self._brush_radius_px, erase=erase)
+            self.brush_applied.emit(x, y, self._brush_radius_px, erase)
             return
 
         if self._tool_mode == TOOL_CENTERLINE and self._centerline_pts:
-            # Find nearest centerline vertex within 18px
+            # Find nearest centerline vertex within 24px
             best_i = -1
-            best_d2 = 18.0 * 18.0
+            best_d2 = 24.0 * 24.0
             for i, (cx, cy) in enumerate(self._centerline_pts):
                 d2 = (cx - x) ** 2 + (cy - y) ** 2
                 if d2 < best_d2:
                     best_d2 = d2
                     best_i = i
             self._dragging_waypoint = best_i if best_i >= 0 else None
+            self._last_drag_pt = (x, y) if best_i >= 0 else None
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._tool_mode == TOOL_PAN:
@@ -419,12 +458,47 @@ class ImporterCanvas(QGraphicsView):
             return
 
         if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER} and self._painting:
-            self.brush_applied.emit(x, y, self._brush_radius_px, self._tool_mode == TOOL_ERASER)
+            erase = self._tool_mode == TOOL_ERASER
+            self._paint_live_mask(x, y, self._brush_radius_px, erase=erase)
+            self._last_brush_pt = (x, y)
+            self.brush_applied.emit(x, y, self._brush_radius_px, erase)
             return
 
-        if self._tool_mode == TOOL_CENTERLINE and self._dragging_waypoint is not None:
-            self._centerline_pts[self._dragging_waypoint] = (x, y)
+        if (
+            self._tool_mode == TOOL_CENTERLINE
+            and self._dragging_waypoint is not None
+            and self._last_drag_pt is not None
+        ):
+            dx = x - self._last_drag_pt[0]
+            dy = y - self._last_drag_pt[1]
+            self._last_drag_pt = (x, y)
+            self._apply_soft_centerline_drag(self._dragging_waypoint, dx, dy)
             self._redraw_centerline(self._last_extracted)
+
+    def _apply_soft_centerline_drag(
+        self,
+        center_idx: int,
+        dx: float,
+        dy: float,
+        *,
+        influence_radius: int = 12,
+    ) -> None:
+        """Apply a smooth Gaussian falloff drag to neighboring centerline points."""
+        n = len(self._centerline_pts)
+        if n == 0:
+            return
+        is_closed = self._last_extracted.is_closed if self._last_extracted is not None else False
+        radius = min(influence_radius, max(2, n // 6))
+        sigma = max(1.5, radius / 2.2)
+        for offset in range(-radius, radius + 1):
+            idx = center_idx + offset
+            if is_closed:
+                idx %= n
+            elif idx < 0 or idx >= n:
+                continue
+            weight = math.exp(-0.5 * (offset / sigma) ** 2)
+            px, py = self._centerline_pts[idx]
+            self._centerline_pts[idx] = (px + dx * weight, py + dy * weight)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._tool_mode == TOOL_PAN:
@@ -442,8 +516,10 @@ class ImporterCanvas(QGraphicsView):
 
         if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER}:
             self._painting = False
+            self._last_brush_pt = None
             return
 
         if self._tool_mode == TOOL_CENTERLINE and self._dragging_waypoint is not None:
             self._dragging_waypoint = None
+            self._last_drag_pt = None
             self.centerline_edited.emit(list(self._centerline_pts))

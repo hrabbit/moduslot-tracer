@@ -775,7 +775,8 @@ def trace_centerline_from_skeleton(
         return comps
 
     # Hierholzer-style cycle splicing: if two closed cycles meet at a degree-4+ crossing,
-    # swap the pairing at that crossing to splice them into a single unified circuit.
+    # evaluate both splice orientations across all shared crossing nodes and pick the one
+    # with the smoothest (most colinear) tangent continuity.
     for _ in range(16):
         comps = _walk_components()
         closed_comps = [c for c in comps if c[0]]
@@ -785,11 +786,22 @@ def trace_centerline_from_skeleton(
         for cid, (_cl, _ln, eids, _pts) in enumerate(closed_comps):
             for eid in eids:
                 edge_to_comp[eid] = cid
-        spliced = False
+
+        best_splice: (
+            tuple[
+                float,
+                tuple[int, bool],
+                tuple[int, bool],
+                tuple[int, bool],
+                tuple[int, bool],
+            ]
+            | None
+        ) = None
+
         for _nid, ends in incident_ends.items():
             if len(ends) < 4:
                 continue
-            # Find two paired ends belonging to two different closed cycles
+            tangents = {end: _unit_tangent(edges[end[0]][2], from_start=end[1]) for end in ends}
             pairs_at_node: list[tuple[tuple[int, bool], tuple[int, bool]]] = []
             seen_end: set[tuple[int, bool]] = set()
             for e in ends:
@@ -801,26 +813,38 @@ def trace_centerline_from_skeleton(
                 seen_end.add(e)
                 seen_end.add(partner)
                 pairs_at_node.append((e, partner))
+
             for i in range(len(pairs_at_node)):
                 for j in range(i + 1, len(pairs_at_node)):
                     a1, a2 = pairs_at_node[i]
                     b1, b2 = pairs_at_node[j]
                     c_a = edge_to_comp.get(a1[0])
                     c_b = edge_to_comp.get(b1[0])
-                    if c_a is not None and c_b is not None and c_a != c_b:
-                        # Splice (a1-a2, b1-b2) -> (a1-b1, a2-b2)
-                        pairings[a1] = b1
-                        pairings[b1] = a1
-                        pairings[a2] = b2
-                        pairings[b2] = a2
-                        spliced = True
-                        break
-                if spliced:
-                    break
-            if spliced:
-                break
-        if not spliced:
+                    if c_a is None or c_b is None or c_a == c_b:
+                        continue
+                    # Compare both valid splice pairings: (a1-b1, a2-b2) vs (a1-b2, a2-b1)
+                    ta1, ta2 = tangents[a1], tangents[a2]
+                    tb1, tb2 = tangents[b1], tangents[b2]
+                    score_1 = (ta1[0] * tb1[0] + ta1[1] * tb1[1]) + (
+                        ta2[0] * tb2[0] + ta2[1] * tb2[1]
+                    )
+                    score_2 = (ta1[0] * tb2[0] + ta1[1] * tb2[1]) + (
+                        ta2[0] * tb1[0] + ta2[1] * tb1[1]
+                    )
+                    if score_1 <= score_2:
+                        cand = (score_1, a1, b1, a2, b2)
+                    else:
+                        cand = (score_2, a1, b2, a2, b1)
+                    if best_splice is None or cand[0] < best_splice[0]:
+                        best_splice = cand
+
+        if best_splice is None:
             break
+        _sc, p1, q1, p2, q2 = best_splice
+        pairings[p1] = q1
+        pairings[q1] = p1
+        pairings[p2] = q2
+        pairings[q2] = p2
 
     candidates = [(cl, ln, pts) for cl, ln, _eids, pts in _walk_components()]
 

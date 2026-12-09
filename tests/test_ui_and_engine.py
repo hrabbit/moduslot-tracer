@@ -182,16 +182,35 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
         _send_mouse(view.canvas, QMouseEvent.Type.MouseButtonRelease, QPointF(130, 30))
         assert engine.calibration.ruler_p1 is not None
 
+        # Restore extracted view on canvas before testing brush/eraser & centerline soft-drag
+        assert engine.extracted is not None
+        view.canvas.display_extracted(engine.extracted)
+
         for mode in (TOOL_BRUSH, TOOL_ERASER):
             view.canvas.set_tool_mode(mode)
+            assert view.canvas._display_mask is not None
+            before_nz = int((view.canvas._display_mask > 0).sum())
             _send_mouse(view.canvas, QMouseEvent.Type.MouseButtonPress, QPointF(80, 80))
             _send_mouse(view.canvas, QMouseEvent.Type.MouseMove, QPointF(90, 80))
             _send_mouse(view.canvas, QMouseEvent.Type.MouseButtonRelease, QPointF(90, 80))
+            after_nz = int((view.canvas._display_mask > 0).sum())
+            if mode == TOOL_BRUSH:
+                assert after_nz >= before_nz
+            else:
+                assert after_nz <= before_nz
 
-        # Edit centerline waypoint drag
+        # Edit centerline waypoint drag (verify smooth soft-drag moves neighbors too)
         view.canvas.set_tool_mode(TOOL_CENTERLINE)
-        if engine.extracted and engine.extracted.centerline_px:
-            p0 = engine.extracted.centerline_px[0]
+        if engine.extracted and len(engine.extracted.centerline_px) > 5:
+            before_pts = list(view.canvas._centerline_pts)
+            view.canvas._apply_soft_centerline_drag(0, 10.0, 10.0)
+            moved_count = sum(
+                1
+                for a, b in zip(before_pts, view.canvas._centerline_pts, strict=False)
+                if abs(a[0] - b[0]) > 0.1 or abs(a[1] - b[1]) > 0.1
+            )
+            assert moved_count >= 5
+            p0 = view.canvas._centerline_pts[0]
             vp = view.canvas.mapFromScene(QPointF(p0[0], p0[1]))
             _send_mouse(view.canvas, QMouseEvent.Type.MouseButtonPress, QPointF(vp))
             _send_mouse(view.canvas, QMouseEvent.Type.MouseMove, QPointF(vp.x() + 5, vp.y() + 5))
