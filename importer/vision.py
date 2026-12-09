@@ -128,16 +128,17 @@ def segment_track(
         thresh = max(5, min(250, int(round(otsu_val)) + cfg.threshold_offset))
         raw_mask = np.where(dist_u8 >= thresh, np.uint8(255), np.uint8(0))
     elif mode == SEG_MODE_ROADBED_GRAY:
-        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-        hue = hsv[:, :, 0]
-        sat = hsv[:, :, 1]
-        val = hsv[:, :, 2]
-        max_val = max(40, min(240, 185 + cfg.threshold_offset))
-        is_neutral = (sat <= 70) & (val >= 15) & (val <= max_val)
-        is_cool_plastic = (
-            (hue >= 90) & (hue <= 140) & (sat <= 135) & (val >= 15) & (val <= min(220, max_val))
+        lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+        lum = lab[:, :, 0].astype(np.int16)
+        a_ch = lab[:, :, 1].astype(np.int16)
+        b_ch = lab[:, :, 2].astype(np.int16)
+        max_b = max(105, min(145, 129 + cfg.threshold_offset))
+        max_l = max(60, min(235, 195 + cfg.threshold_offset))
+        raw_mask = np.where(
+            (a_ch >= 120) & (a_ch <= 137) & (b_ch >= 95) & (b_ch <= max_b) & (lum <= max_l),
+            np.uint8(255),
+            np.uint8(0),
         )
-        raw_mask = np.where(is_neutral | is_cool_plastic, np.uint8(255), np.uint8(0))
     elif mode == SEG_MODE_DARK_TRACK:
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
         otsu_val, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
@@ -173,26 +174,38 @@ def segment_track(
     if erase_mask is not None and erase_mask.shape[:2] == (h, w):
         cleaned = np.where(erase_mask > 0, np.uint8(0), cleaned)
 
-    # Keep the largest connected component (filters out legends, text, and stray specks)
+    # Keep the largest connected component that isn't a thin border-hugging wall/window frame
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(cleaned, connectivity=8)
     if num_labels <= 1:
         return np.zeros((h, w), dtype=np.uint8)
 
-    areas = stats[1:, cv2.CC_STAT_AREA]
-    largest_idx = int(np.argmax(areas)) + 1
     min_pixels = max(25, int(h * w * cfg.min_area_ratio))
-    if int(stats[largest_idx, cv2.CC_STAT_AREA]) < min_pixels:
+    largest_idx = 0
+    largest_area = 0
+    for lbl in range(1, num_labels):
+        area = int(stats[lbl, cv2.CC_STAT_AREA])
+        if area < min_pixels:
+            continue
+        bw = int(stats[lbl, cv2.CC_STAT_WIDTH])
+        bh = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+        top = int(stats[lbl, cv2.CC_STAT_TOP])
+        if (top <= 2 or top + bh >= h - 2) and bh < h * 0.12 and bw > w * 0.5:
+            continue
+        if area > largest_area:
+            largest_area = area
+            largest_idx = lbl
+    if largest_idx == 0:
         return np.zeros((h, w), dtype=np.uint8)
 
     result = np.where(labels == largest_idx, np.uint8(255), np.uint8(0))
     # Fill tiny internal pinholes (slot rails / lane stripes / logos) without closing infields
-    result = _fill_small_holes(result)
+    result = _fill_small_holes(result, max_hole_ratio=0.004)
     hole_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(3, k), max(3, k)))
     result = cv2.morphologyEx(result, cv2.MORPH_CLOSE, hole_kernel)
     return result
 
 
-def _fill_small_holes(mask: np.ndarray, *, max_hole_ratio: float = 0.015) -> np.ndarray:
+def _fill_small_holes(mask: np.ndarray, *, max_hole_ratio: float = 0.004) -> np.ndarray:
     """Fill interior background holes smaller than ``max_hole_ratio`` of mask area."""
     mask_area = int(np.count_nonzero(mask))
     if mask_area == 0:
