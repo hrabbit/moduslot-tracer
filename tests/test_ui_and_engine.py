@@ -189,7 +189,9 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
 
         for mode in (TOOL_BRUSH, TOOL_ERASER):
             view.canvas.set_tool_mode(mode)
-            view.canvas.set_brush_radius(14)
+            view.dock.brush_size_slider.setValue(14)
+            assert view.canvas._brush_radius_px == 14
+            assert view.dock.lbl_brush_size.text() == "14 px"
             assert view.canvas._display_mask is not None
             before_nz = int((view.canvas._display_mask > 0).sum())
             _send_mouse(view.canvas, QMouseEvent.Type.MouseButtonPress, QPointF(80, 80))

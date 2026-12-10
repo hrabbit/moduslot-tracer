@@ -322,6 +322,7 @@ class ImporterView(BaseView):
         self.dock.extract_requested.connect(self.run_extract)
         self.dock.clear_perspective_requested.connect(self._on_clear_perspective)
         self.dock.clear_touchup_requested.connect(self._on_clear_touchup)
+        self.dock.brush_radius_changed.connect(self.canvas.set_brush_radius)
         self.dock.soft_radius_changed.connect(self.canvas.set_soft_drag_radius)
         self.dock.straighten_pins_requested.connect(self.canvas.straighten_between_pins)
         self.dock.smooth_line_requested.connect(self.canvas.smooth_centerline)
@@ -343,6 +344,7 @@ class ImporterView(BaseView):
         self.canvas.crossing_flip_requested.connect(self._on_crossing_flip_requested)
         self.canvas.powerbase_placed.connect(self._on_powerbase_placed)
         self.canvas.powerbase_flip_requested.connect(self._on_powerbase_flip_requested)
+        self.canvas.brush_radius_changed.connect(self.dock.set_brush_size)
         self.canvas.soft_radius_changed.connect(self._sync_soft_radius_spin)
 
     def refresh_catalog_selectors(self) -> None:

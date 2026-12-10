@@ -111,6 +111,7 @@ class ImporterCanvas(QGraphicsView):
     crossing_flip_requested = Signal(int)
     powerbase_placed = Signal(float, float)
     powerbase_flip_requested = Signal()
+    brush_radius_changed = Signal(int)
     soft_radius_changed = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -232,7 +233,10 @@ class ImporterCanvas(QGraphicsView):
             self._redraw_quad()
 
     def set_brush_radius(self, radius_px: int) -> None:
-        self._brush_radius_px = max(2, min(80, int(radius_px)))
+        clamped = max(2, min(80, int(radius_px)))
+        if clamped != self._brush_radius_px:
+            self._brush_radius_px = clamped
+            self.brush_radius_changed.emit(clamped)
         if (
             self._tool_mode in {TOOL_BRUSH, TOOL_ERASER}
             and self._brush_cursor_item is not None

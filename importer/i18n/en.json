@@ -69,6 +69,7 @@
   "importer.dock.btn_extract": "Extract Track",
   "importer.dock.btn_reset_perspective": "Reset Perspective",
   "importer.dock.btn_clear_brush": "Clear Brush",
+  "importer.dock.brush_size": "Brush Size:",
   "importer.dock.soft_radius": "Line Drag Radius:",
   "importer.dock.btn_straighten_pins": "Straighten Pins",
   "importer.dock.btn_smooth_line": "Smooth Line",

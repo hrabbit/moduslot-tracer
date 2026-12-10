@@ -60,6 +60,7 @@ class ImporterDock(QWidget):
     extract_requested = Signal()
     clear_perspective_requested = Signal()
     clear_touchup_requested = Signal()
+    brush_radius_changed = Signal(int)
     soft_radius_changed = Signal(int)
     straighten_pins_requested = Signal()
     smooth_line_requested = Signal()
@@ -203,8 +204,21 @@ class ImporterDock(QWidget):
         reset_row.addWidget(self.btn_clear_mask)
         layout.addLayout(reset_row)
 
-        # Centerline sculpting & powerbase controls
+        # Centerline sculpting, brush size & powerbase controls
         line_form = QFormLayout()
+        brush_row = QHBoxLayout()
+        self.brush_size_slider = QSlider(Qt.Orientation.Horizontal, tab)
+        self.brush_size_slider.setRange(2, 80)
+        self.brush_size_slider.setValue(12)
+        self.lbl_brush_size = QLabel("12 px", tab)
+        self.brush_size_slider.valueChanged.connect(self._on_brush_size_changed)
+        brush_row.addWidget(self.brush_size_slider, 1)
+        brush_row.addWidget(self.lbl_brush_size)
+        line_form.addRow(
+            i18n.t("importer.dock.brush_size", default="Brush Size:"),
+            brush_row,
+        )
+
         self.soft_radius_spin = QSpinBox(tab)
         self.soft_radius_spin.setRange(2, 40)
         self.soft_radius_spin.setValue(12)
@@ -528,6 +542,18 @@ class ImporterDock(QWidget):
     # ------------------------------------------------------------------
     # Internal Signal Relays
     # ------------------------------------------------------------------
+
+    def set_brush_size(self, radius_px: int) -> None:
+        """Sync the brush size slider and label without emitting a redundant signal."""
+        clamped = max(2, min(80, int(radius_px)))
+        self.brush_size_slider.blockSignals(True)
+        self.brush_size_slider.setValue(clamped)
+        self.brush_size_slider.blockSignals(False)
+        self.lbl_brush_size.setText(f"{clamped} px")
+
+    def _on_brush_size_changed(self, value: int) -> None:
+        self.lbl_brush_size.setText(f"{value} px")
+        self.brush_radius_changed.emit(int(value))
 
     def _on_brand_index_changed(self, _idx: int) -> None:
         bid = self.brand_combo.currentData()
