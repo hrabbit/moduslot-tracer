@@ -121,6 +121,7 @@ class ImporterView(BaseView):
         self.action_undo.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
         self.action_undo.setEnabled(False)
         self.action_undo.triggered.connect(self.undo_brush)
+        self.addAction(self.action_undo)
 
         self.action_redo = self._make_action(
             "importer.action.redo",
@@ -135,6 +136,7 @@ class ImporterView(BaseView):
         self.action_redo.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
         self.action_redo.setEnabled(False)
         self.action_redo.triggered.connect(self.redo_brush)
+        self.addAction(self.action_redo)
 
         self.action_extract = self._make_action(
             "importer.action.extract",
@@ -373,8 +375,6 @@ class ImporterView(BaseView):
             self.action_tool_ruler,
             self.action_tool_brush,
             self.action_tool_eraser,
-            self.action_undo,
-            self.action_redo,
             self.action_tool_centerline,
             self.action_tool_powerbase,
             sep2,
