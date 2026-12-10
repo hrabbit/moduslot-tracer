@@ -2,13 +2,20 @@
   "topics": [
     {
       "id": "overview",
-      "title": "Importer Overview",
+      "title": "Importer Overview & Toolbar",
       "file": "help/overview.md",
       "category": "Importer",
       "order": 10,
       "keywords": [
         "importer",
         "overview",
+        "toolbar",
+        "shortcuts",
+        "undo",
+        "redo",
+        "brush",
+        "eraser",
+        "powerbase",
         "image",
         "photo",
         "diagram"
@@ -16,7 +23,7 @@
     },
     {
       "id": "calibration_and_fitting",
-      "title": "Calibration, Touch-Up & Part Fitting",
+      "title": "Properties Panel, Calibration & Part Fitting",
       "file": "help/calibration_and_fitting.md",
       "category": "Importer",
       "order": 20,
@@ -24,10 +31,21 @@
         "calibration",
         "perspective",
         "ruler",
+        "segmentation",
+        "brush size",
+        "heatmap",
+        "curvature",
+        "pins",
+        "straighten",
+        "smooth",
         "bridge",
         "overpass",
+        "crossing",
+        "powerbase",
+        "flip",
         "bom",
-        "track designer"
+        "track designer",
+        "preferences"
       ]
     }
   ]

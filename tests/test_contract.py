@@ -14,7 +14,16 @@ from moduslot.services.db import DatabaseManager
 from moduslot.services.event_bus import EventBus
 from moduslot.ui.icons import get_icon_manager
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QPushButton,
+    QSlider,
+    QSpinBox,
+    QTableWidget,
+    QWidget,
+)
 
 _I18N_KEY_RE = re.compile(r"""["'](importer\.[a-z0-9_.]+)["']""")
 
@@ -127,6 +136,25 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
         dock_title, dock_widget = mod.get_dock_panel()
         assert isinstance(dock_title, str) and dock_title
         assert isinstance(dock_widget, QWidget)
+
+        # Every interactive control in the properties dock must have hover-over tooltip help
+        interactive_types = (
+            QComboBox,
+            QSlider,
+            QSpinBox,
+            QDoubleSpinBox,
+            QPushButton,
+            QCheckBox,
+            QTableWidget,
+        )
+        interactive_controls = [
+            ctrl for cls in interactive_types for ctrl in dock_widget.findChildren(cls)
+        ]
+        assert len(interactive_controls) >= 20
+        for ctrl in interactive_controls:
+            assert bool(ctrl.toolTip().strip()), (
+                f"Dock control {type(ctrl).__name__} ({ctrl.objectName()!r}) is missing a tooltip"
+            )
 
         # Toolbar Icon & Text Parity check
         toolbar_actions = mod.get_toolbar_actions()

@@ -101,22 +101,58 @@ class ImporterDock(QWidget):
         form = QFormLayout()
 
         self.brand_combo = QComboBox(tab)
+        self.brand_combo.setToolTip(
+            i18n.t(
+                "importer.tooltip.brand",
+                default=(
+                    "Choose the slot car brand whose catalog parts will be fitted onto the track."
+                ),
+            )
+        )
         self.brand_combo.currentIndexChanged.connect(self._on_brand_index_changed)
         form.addRow(i18n.t("importer.dock.brand", default="Brand:"), self.brand_combo)
 
         self.system_combo = QComboBox(tab)
+        self.system_combo.setToolTip(
+            i18n.t(
+                "importer.tooltip.system",
+                default=(
+                    "Choose the Track System standard (scale, nominal roadbed width, "
+                    "and available straights, curves, and powerbases)."
+                ),
+            )
+        )
         self.system_combo.currentIndexChanged.connect(self._on_system_index_changed)
         form.addRow(i18n.t("importer.dock.system", default="Track System:"), self.system_combo)
 
         self.opacity_slider = QSlider(Qt.Orientation.Horizontal, tab)
         self.opacity_slider.setRange(10, 100)
         self.opacity_slider.setValue(75)
+        self.opacity_slider.setToolTip(
+            i18n.t(
+                "importer.tooltip.opacity",
+                default=(
+                    "Adjust the transparency of the overhead track image so you can "
+                    "inspect the mask, centerline, and fitted parts."
+                ),
+            )
+        )
         self.opacity_slider.valueChanged.connect(self.opacity_changed.emit)
         form.addRow(i18n.t("importer.dock.opacity", default="Image Opacity:"), self.opacity_slider)
 
         self.seg_mode_combo = QComboBox(tab)
         for key, i18n_key, default_label in _SEG_LABELS:
             self.seg_mode_combo.addItem(i18n.t(i18n_key, default=default_label), key)
+        self.seg_mode_combo.setToolTip(
+            i18n.t(
+                "importer.tooltip.segmentation",
+                default=(
+                    "Choose how the track surface is separated from the background: "
+                    "Auto Background for diagrams, Roadbed Gray for real floor/turf photos, "
+                    "or Dark/Light/Adaptive for monochrome or shadowed photos."
+                ),
+            )
+        )
         self.seg_mode_combo.currentIndexChanged.connect(self._emit_segmentation)
         form.addRow(
             i18n.t("importer.dock.segmentation", default="Segmentation:"),
@@ -126,6 +162,15 @@ class ImporterDock(QWidget):
         self.threshold_spin = QSpinBox(tab)
         self.threshold_spin.setRange(-80, 80)
         self.threshold_spin.setValue(0)
+        self.threshold_spin.setToolTip(
+            i18n.t(
+                "importer.tooltip.threshold",
+                default=(
+                    "Fine-tune segmentation sensitivity. Positive values include more "
+                    "pixels in the track mask; negative values tighten the mask."
+                ),
+            )
+        )
         self.threshold_spin.valueChanged.connect(self._emit_segmentation)
         form.addRow(
             i18n.t("importer.dock.threshold", default="Threshold Offset:"),
@@ -136,6 +181,15 @@ class ImporterDock(QWidget):
         self.morph_spin.setRange(3, 21)
         self.morph_spin.setSingleStep(2)
         self.morph_spin.setValue(5)
+        self.morph_spin.setToolTip(
+            i18n.t(
+                "importer.tooltip.morph",
+                default=(
+                    "Morphological cleanup kernel size (px). Larger values close wider "
+                    "slot-rail gaps and remove larger background specks."
+                ),
+            )
+        )
         self.morph_spin.valueChanged.connect(self._emit_segmentation)
         form.addRow(
             i18n.t("importer.dock.cleanup_kernel", default="Cleanup Kernel:"),
@@ -151,6 +205,15 @@ class ImporterDock(QWidget):
             i18n.t("importer.cal.ruler", default="Reference Ruler"),
             CAL_MODE_RULER,
         )
+        self.cal_mode_combo.setToolTip(
+            i18n.t(
+                "importer.tooltip.calibration",
+                default=(
+                    "Choose how pixels convert to millimeters: Auto Track Width matches "
+                    "the system roadbed width; Reference Ruler uses a line drawn on the image."
+                ),
+            )
+        )
         self.cal_mode_combo.currentIndexChanged.connect(self._emit_calibration)
         form.addRow(
             i18n.t("importer.dock.calibration", default="Calibration:"),
@@ -161,11 +224,26 @@ class ImporterDock(QWidget):
         self.ruler_len_spin = QDoubleSpinBox(tab)
         self.ruler_len_spin.setRange(10.0, 50000.0)
         self.ruler_len_spin.setValue(1000.0)
+        self.ruler_len_spin.setToolTip(
+            i18n.t(
+                "importer.tooltip.ruler_length",
+                default=(
+                    "Enter the known real-world distance between the two endpoints "
+                    "of your Reference Ruler line."
+                ),
+            )
+        )
         self.ruler_len_spin.valueChanged.connect(self._emit_calibration)
         self.ruler_unit_combo = QComboBox(tab)
         self.ruler_unit_combo.addItem(i18n.t("importer.unit.mm", default="mm"), 1.0)
         self.ruler_unit_combo.addItem(i18n.t("importer.unit.cm", default="cm"), 10.0)
         self.ruler_unit_combo.addItem(i18n.t("importer.unit.in", default="in"), 25.4)
+        self.ruler_unit_combo.setToolTip(
+            i18n.t(
+                "importer.tooltip.ruler_unit",
+                default="Select the measurement unit (mm, cm, or in) for the Reference Ruler.",
+            )
+        )
         self.ruler_unit_combo.currentIndexChanged.connect(self._emit_calibration)
         ruler_row.addWidget(self.ruler_len_spin, 1)
         ruler_row.addWidget(self.ruler_unit_combo)
@@ -186,6 +264,15 @@ class ImporterDock(QWidget):
             tab,
         )
         self.btn_extract.setObjectName("btn_extract_track")
+        self.btn_extract.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_extract",
+                default=(
+                    "Segment the track, calibrate scale, trace the centerline, and detect "
+                    "bridge crossings and powerbase position."
+                ),
+            )
+        )
         self.btn_extract.clicked.connect(self.extract_requested.emit)
         layout.addWidget(self.btn_extract)
 
@@ -194,10 +281,22 @@ class ImporterDock(QWidget):
             i18n.t("importer.dock.btn_reset_perspective", default="Reset Perspective"),
             tab,
         )
+        self.btn_clear_quad.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_clear_quad",
+                default="Remove the 4-corner perspective warp/crop and restore the original image.",
+            )
+        )
         self.btn_clear_quad.clicked.connect(self.clear_perspective_requested.emit)
         self.btn_clear_mask = QPushButton(
             i18n.t("importer.dock.btn_clear_brush", default="Clear Brush"),
             tab,
+        )
+        self.btn_clear_mask.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_clear_mask",
+                default="Erase all manual Mask Brush and Eraser touch-ups and reset undo history.",
+            )
         )
         self.btn_clear_mask.clicked.connect(self.clear_touchup_requested.emit)
         reset_row.addWidget(self.btn_clear_quad)
@@ -210,6 +309,15 @@ class ImporterDock(QWidget):
         self.brush_size_slider = QSlider(Qt.Orientation.Horizontal, tab)
         self.brush_size_slider.setRange(2, 80)
         self.brush_size_slider.setValue(12)
+        self.brush_size_slider.setToolTip(
+            i18n.t(
+                "importer.tooltip.brush_size",
+                default=(
+                    "Adjust the radius (2–80 px) for the Mask Brush and Mask Eraser tools. "
+                    "Also adjustable with [ / ] or Shift + Mouse Wheel."
+                ),
+            )
+        )
         self.lbl_brush_size = QLabel("12 px", tab)
         self.brush_size_slider.valueChanged.connect(self._on_brush_size_changed)
         brush_row.addWidget(self.brush_size_slider, 1)
@@ -222,6 +330,15 @@ class ImporterDock(QWidget):
         self.soft_radius_spin = QSpinBox(tab)
         self.soft_radius_spin.setRange(2, 40)
         self.soft_radius_spin.setValue(12)
+        self.soft_radius_spin.setToolTip(
+            i18n.t(
+                "importer.tooltip.soft_radius",
+                default=(
+                    "Set how many neighboring centerline points move together when dragging "
+                    "in Edit Line mode (also [ / ] or Shift + Mouse Wheel)."
+                ),
+            )
+        )
         self.soft_radius_spin.valueChanged.connect(self.soft_radius_changed.emit)
         line_form.addRow(
             i18n.t("importer.dock.soft_radius", default="Line Drag Radius:"),
@@ -234,10 +351,28 @@ class ImporterDock(QWidget):
             i18n.t("importer.dock.btn_straighten_pins", default="Straighten Pins"),
             tab,
         )
+        self.btn_straighten_pins.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_straighten_pins",
+                default=(
+                    "Snap the centerline segment between the last two right-click pinned "
+                    "anchors into a dead-straight line."
+                ),
+            )
+        )
         self.btn_straighten_pins.clicked.connect(self.straighten_pins_requested.emit)
         self.btn_smooth_line = QPushButton(
             i18n.t("importer.dock.btn_smooth_line", default="Smooth Line"),
             tab,
+        )
+        self.btn_smooth_line.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_smooth_line",
+                default=(
+                    "Apply a gentle smoothing pass along the centerline while keeping all "
+                    "pinned anchors locked in place."
+                ),
+            )
         )
         self.btn_smooth_line.clicked.connect(self.smooth_line_requested.emit)
         line_row1.addWidget(self.btn_straighten_pins)
@@ -249,10 +384,25 @@ class ImporterDock(QWidget):
             i18n.t("importer.dock.btn_clear_pins", default="Clear Pins"),
             tab,
         )
+        self.btn_clear_pins.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_clear_pins",
+                default="Remove all yellow diamond pin anchors from the centerline.",
+            )
+        )
         self.btn_clear_pins.clicked.connect(self.clear_pins_requested.emit)
         self.btn_flip_powerbase = QPushButton(
             i18n.t("importer.dock.btn_flip_powerbase", default="Flip Powerbase (F)"),
             tab,
+        )
+        self.btn_flip_powerbase.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_flip_powerbase",
+                default=(
+                    "Mirror the Powerbase piece so its protruding control box faces the "
+                    "opposite side of the track (also Right-click or F in Powerbase mode)."
+                ),
+            )
         )
         self.btn_flip_powerbase.clicked.connect(self.flip_powerbase_requested.emit)
         line_row2.addWidget(self.btn_clear_pins)
@@ -263,6 +413,15 @@ class ImporterDock(QWidget):
             i18n.t("importer.dock.btn_auto_powerbase", default="Auto Powerbase"),
             tab,
         )
+        self.btn_auto_powerbase.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_auto_powerbase",
+                default=(
+                    "Unlock a manually pinned Powerbase location and return to automatic "
+                    "protrusion detection."
+                ),
+            )
+        )
         self.btn_auto_powerbase.clicked.connect(self.reset_powerbase_requested.emit)
         layout.addWidget(self.btn_auto_powerbase)
 
@@ -271,6 +430,15 @@ class ImporterDock(QWidget):
             tab,
         )
         self.chk_auto_fit.setChecked(False)
+        self.chk_auto_fit.setToolTip(
+            i18n.t(
+                "importer.tooltip.chk_auto_fit",
+                default=(
+                    "Automatically re-run catalog part fitting whenever you finish dragging "
+                    "the centerline, flipping a crossing, or moving/flipping the Powerbase."
+                ),
+            )
+        )
         layout.addWidget(self.chk_auto_fit)
 
         layout.addStretch(1)
@@ -292,11 +460,29 @@ class ImporterDock(QWidget):
         self.gap_spin.setRange(1.0, 100.0)
         self.gap_spin.setSuffix(f" {i18n.t('importer.unit.mm', default='mm')}")
         self.gap_spin.setValue(DEFAULT_MAX_GAP_MM)
+        self.gap_spin.setToolTip(
+            i18n.t(
+                "importer.tooltip.max_gap",
+                default=(
+                    "Maximum endpoint gap (mm) allowed for the fitted circuit to be "
+                    "considered a closed loop."
+                ),
+            )
+        )
         form.addRow(i18n.t("importer.dock.max_gap", default="Max Closure Gap:"), self.gap_spin)
 
         self.beam_spin = QSpinBox(tab)
         self.beam_spin.setRange(4, 64)
         self.beam_spin.setValue(DEFAULT_BEAM_WIDTH)
+        self.beam_spin.setToolTip(
+            i18n.t(
+                "importer.tooltip.beam_width",
+                default=(
+                    "Number of candidate part chains explored in parallel by the solver. "
+                    "Higher values improve fit quality at slightly longer solve time."
+                ),
+            )
+        )
         form.addRow(
             i18n.t("importer.dock.beam_width", default="Solver Beam Width:"),
             self.beam_spin,
@@ -309,6 +495,15 @@ class ImporterDock(QWidget):
             tab,
         )
         self.btn_fit.setObjectName("btn_fit_parts")
+        self.btn_fit.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_fit",
+                default=(
+                    "Fit standard 2-lane straights, flat curves, bridges, and a single "
+                    "Powerbase from the selected catalog onto the centerline."
+                ),
+            )
+        )
         self.btn_fit.clicked.connect(self._on_fit_clicked)
         layout.addWidget(self.btn_fit)
 
@@ -351,6 +546,12 @@ class ImporterDock(QWidget):
             tab,
         )
         self.btn_send_designer.setObjectName("btn_send_to_track_designer")
+        self.btn_send_designer.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_send_designer",
+                default="Export the fitted layout and open it directly inside Track Designer.",
+            )
+        )
         self.btn_send_designer.setEnabled(False)
         self.btn_send_designer.clicked.connect(self.send_to_designer_requested.emit)
         layout.addWidget(self.btn_send_designer)
@@ -360,6 +561,15 @@ class ImporterDock(QWidget):
             tab,
         )
         self.btn_save_track.setObjectName("btn_save_track_json")
+        self.btn_save_track.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_save_track",
+                default=(
+                    "Save the fitted layout as a ModuSlot Track JSON file under "
+                    "~/.moduslot/documents/tracks/."
+                ),
+            )
+        )
         self.btn_save_track.setEnabled(False)
         self.btn_save_track.clicked.connect(self.save_track_requested.emit)
         layout.addWidget(self.btn_save_track)
@@ -378,6 +588,15 @@ class ImporterDock(QWidget):
         layout.setSpacing(8)
 
         self.bom_table = QTableWidget(0, 4, tab)
+        self.bom_table.setToolTip(
+            i18n.t(
+                "importer.tooltip.bom_table",
+                default=(
+                    "Itemized Bill of Materials listing each catalog part SKU, name, "
+                    "quantity, and total length in millimeters."
+                ),
+            )
+        )
         self.bom_table.setHorizontalHeaderLabels(
             [
                 i18n.t("importer.bom.col_sku", default="SKU"),
@@ -395,11 +614,23 @@ class ImporterDock(QWidget):
             i18n.t("importer.bom.btn_export_csv", default="Export CSV..."),
             tab,
         )
+        self.btn_export_csv.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_export_csv",
+                default="Export the itemized Bill of Materials as a CSV file.",
+            )
+        )
         self.btn_export_csv.setEnabled(False)
         self.btn_export_csv.clicked.connect(self.export_bom_csv_requested.emit)
         self.btn_export_json = QPushButton(
             i18n.t("importer.bom.btn_export_json", default="Export JSON..."),
             tab,
+        )
+        self.btn_export_json.setToolTip(
+            i18n.t(
+                "importer.tooltip.btn_export_json",
+                default="Export the itemized Bill of Materials and totals as a JSON file.",
+            )
         )
         self.btn_export_json.setEnabled(False)
         self.btn_export_json.clicked.connect(self.export_bom_json_requested.emit)
