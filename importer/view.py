@@ -235,7 +235,7 @@ class ImporterView(BaseView):
             TOOL_POWERBASE,
             tooltip_key="importer.tool.powerbase_tooltip",
             default_tooltip=(
-                "Click on the track to pin the single Powerbase location (locked across re-fits)"
+                "Click track to pin Powerbase; Right-click or press F to flip protrusion side"
             ),
         )
 
@@ -326,6 +326,7 @@ class ImporterView(BaseView):
         self.dock.straighten_pins_requested.connect(self.canvas.straighten_between_pins)
         self.dock.smooth_line_requested.connect(self.canvas.smooth_centerline)
         self.dock.clear_pins_requested.connect(self.canvas.clear_pins)
+        self.dock.flip_powerbase_requested.connect(self._on_powerbase_flip_requested)
         self.dock.reset_powerbase_requested.connect(self._on_reset_powerbase)
         self.dock.fit_requested.connect(self._on_fit_requested)
         self.dock.send_to_designer_requested.connect(self.export_to_track_designer)
@@ -341,6 +342,7 @@ class ImporterView(BaseView):
         self.canvas.centerline_edited.connect(self._on_centerline_edited)
         self.canvas.crossing_flip_requested.connect(self._on_crossing_flip_requested)
         self.canvas.powerbase_placed.connect(self._on_powerbase_placed)
+        self.canvas.powerbase_flip_requested.connect(self._on_powerbase_flip_requested)
         self.canvas.soft_radius_changed.connect(self._sync_soft_radius_spin)
 
     def refresh_catalog_selectors(self) -> None:
@@ -563,7 +565,11 @@ class ImporterView(BaseView):
         if isinstance(self._engine, ImporterEngine):
             i18n = get_i18n()
             self._engine.set_manual_powerbase_px(x_px, y_px)
-            self.canvas.set_powerbase_marker((x_px, y_px), locked=True)
+            self.canvas.set_powerbase_marker(
+                (x_px, y_px),
+                locked=True,
+                flipped=self._engine.powerbase_flipped,
+            )
             self._emit_toast(
                 i18n.t("importer.toast.title", default="Track Importer"),
                 i18n.t(
@@ -571,6 +577,37 @@ class ImporterView(BaseView):
                     default="Powerbase locked at ({x:.0f}, {y:.0f})",
                     x=x_px,
                     y=y_px,
+                ),
+                "info",
+            )
+            if self.dock.chk_auto_fit.isChecked():
+                self.run_fit()
+
+    def _on_powerbase_flip_requested(self) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            i18n = get_i18n()
+            flipped = self._engine.toggle_powerbase_flip()
+            pos = self._engine.manual_powerbase_px or (
+                self._engine.extracted.powerbase_pos_px
+                if self._engine.extracted is not None
+                else None
+            )
+            self.canvas.set_powerbase_marker(
+                pos,
+                locked=self._engine.manual_powerbase_px is not None,
+                flipped=flipped,
+            )
+            side = (
+                i18n.t("importer.dock.pb_side_flipped", default="flipped side")
+                if flipped
+                else i18n.t("importer.dock.pb_side_default", default="default side")
+            )
+            self._emit_toast(
+                i18n.t("importer.toast.title", default="Track Importer"),
+                i18n.t(
+                    "importer.dock.pb_flipped",
+                    default="Powerbase protrusion flipped ({side}).",
+                    side=side,
                 ),
                 "info",
             )
@@ -586,7 +623,7 @@ class ImporterView(BaseView):
                 if self._engine.extracted is not None
                 else None
             )
-            self.canvas.set_powerbase_marker(auto_pos, locked=False)
+            self.canvas.set_powerbase_marker(auto_pos, locked=False, flipped=False)
             self._emit_toast(
                 i18n.t("importer.toast.title", default="Track Importer"),
                 i18n.t("importer.dock.pb_auto", default="Powerbase unlocked (auto-detect)."),
@@ -619,6 +656,7 @@ class ImporterView(BaseView):
             self.canvas.set_powerbase_marker(
                 extracted.powerbase_pos_px,
                 locked=self._engine.manual_powerbase_px is not None,
+                flipped=self._engine.powerbase_flipped,
             )
         self.canvas.display_extracted(extracted)
         self.dock.update_extraction_summary(extracted)

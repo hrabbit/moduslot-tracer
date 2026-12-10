@@ -277,15 +277,30 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
                 view.canvas, QMouseEvent.Type.MouseButtonRelease, QPointF(vp.x() + 5, vp.y() + 5)
             )
 
-        # Manual Powerbase placement locks position across re-extracts; Auto Powerbase unlocks
+        # Manual Powerbase placement locks position; Right-click / F / button flips protrusion side
         view.canvas.set_tool_mode(TOOL_POWERBASE)
         _send_mouse(view.canvas, QMouseEvent.Type.MouseButtonPress, QPointF(120, 90))
         assert engine.manual_powerbase_px is not None
+        assert engine.powerbase_flipped is False
+        _send_mouse(
+            view.canvas,
+            QMouseEvent.Type.MouseButtonPress,
+            QPointF(120, 90),
+            button=Qt.MouseButton.RightButton,
+        )
+        assert engine.powerbase_flipped is True
+        view.canvas.keyPressEvent(
+            QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_F, Qt.KeyboardModifier.NoModifier)
+        )
+        assert engine.powerbase_flipped is False
+        view.dock.btn_flip_powerbase.click()
+        assert engine.powerbase_flipped is True
         locked_pb = engine.manual_powerbase_px
         re_ext = engine.extract_sync()
         assert re_ext.powerbase_pos_px == locked_pb
         view.dock.btn_auto_powerbase.click()
         assert engine.manual_powerbase_px is None
+        assert engine.powerbase_flipped is False
         engine.solve_sync()
 
         # Crossing flip toggle

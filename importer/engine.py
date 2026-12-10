@@ -105,6 +105,7 @@ class ImporterEngine(BaseEngine):
         self._undo_stack: list[dict[str, Any]] = []
         self._redo_stack: list[dict[str, Any]] = []
         self._manual_powerbase_px: tuple[float, float] | None = None
+        self._powerbase_flipped: bool = False
         self._flipped_crossings: set[int] = set()
 
         self._max_gap_mm: float = DEFAULT_MAX_GAP_MM
@@ -230,6 +231,7 @@ class ImporterEngine(BaseEngine):
         self._undo_stack.clear()
         self._redo_stack.clear()
         self._manual_powerbase_px = None
+        self._powerbase_flipped = False
         self._flipped_crossings.clear()
         self.undo_state_changed.emit(False, False)
         self._extracted = None
@@ -249,6 +251,7 @@ class ImporterEngine(BaseEngine):
         self._undo_stack.clear()
         self._redo_stack.clear()
         self._manual_powerbase_px = None
+        self._powerbase_flipped = False
         self._flipped_crossings.clear()
         self.undo_state_changed.emit(False, False)
         self._extracted = None
@@ -362,6 +365,11 @@ class ImporterEngine(BaseEngine):
         return self._manual_powerbase_px
 
     @property
+    def powerbase_flipped(self) -> bool:
+        """Return True if the powerbase protrusion is flipped to the opposite side."""
+        return self._powerbase_flipped
+
+    @property
     def flipped_crossings(self) -> set[int]:
         """Return crossing indices whose Over/Under bridge elevation has been flipped."""
         return set(self._flipped_crossings)
@@ -373,9 +381,16 @@ class ImporterEngine(BaseEngine):
             self._apply_locked_powerbase(self._extracted)
         self.set_dirty(True)
 
+    def toggle_powerbase_flip(self) -> bool:
+        """Flip the powerbase protrusion to the opposite side and return the new flip state."""
+        self._powerbase_flipped = not self._powerbase_flipped
+        self.set_dirty(True)
+        return self._powerbase_flipped
+
     def clear_manual_powerbase(self) -> None:
         """Unlock the manual powerbase override and revert to auto-detection."""
         self._manual_powerbase_px = None
+        self._powerbase_flipped = False
         self.set_dirty(True)
 
     def toggle_crossing_flip(self, crossing_idx: int) -> bool:
@@ -460,6 +475,7 @@ class ImporterEngine(BaseEngine):
             crossings=self._extracted.crossings,
             flipped_crossings=self._flipped_crossings,
             powerbase_pos_mm=self._extracted.powerbase_pos_mm,
+            powerbase_flipped=self._powerbase_flipped,
             max_gap_mm=self._max_gap_mm,
             max_angle_deg=self._max_angle_deg,
             beam_width=self._beam_width,
@@ -525,6 +541,7 @@ class ImporterEngine(BaseEngine):
         crossings = list(self._extracted.crossings)
         flipped_crossings = set(self._flipped_crossings)
         powerbase_pos = self._extracted.powerbase_pos_mm
+        powerbase_flipped = self._powerbase_flipped
         parts = self._catalog.get_parts_for_system(self._system_id)
         brand_id = self._brand_id
         system_id = self._system_id
@@ -542,6 +559,7 @@ class ImporterEngine(BaseEngine):
                 crossings=crossings,
                 flipped_crossings=flipped_crossings,
                 powerbase_pos_mm=powerbase_pos,
+                powerbase_flipped=powerbase_flipped,
                 max_gap_mm=max_gap,
                 max_angle_deg=max_ang,
                 beam_width=bw,

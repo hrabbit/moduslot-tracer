@@ -251,5 +251,21 @@ def test_solver_places_at_most_one_powerbase_at_detected_location() -> None:
     pb_pieces = [p for p in result.pieces if p.part_number == "C8435"]
     assert len(pb_pieces) == 1
     pb = pb_pieces[0]
+    assert pb.is_flipped is False
     pb_mid_y = (pb.entry_world_pos[1] + pb.exit_world_pos[1]) * 0.5
     assert pb_mid_y > 0.0  # Placed on the bottom straight near target_pb
+
+    # Flipping the powerbase sets is_flipped=True while keeping ports mated
+    flipped_res = fit_track_parts(
+        centerline,
+        parts_with_pb,
+        brand_id="scalextric",
+        system_id="scalextric_sport_132",
+        is_closed=True,
+        powerbase_pos_mm=target_pb,
+        powerbase_flipped=True,
+        max_gap_mm=20.0,
+    )
+    flipped_pbs = [p for p in flipped_res.pieces if p.part_number == "C8435"]
+    assert len(flipped_pbs) == 1
+    assert flipped_pbs[0].is_flipped is True

@@ -110,6 +110,7 @@ class ImporterCanvas(QGraphicsView):
     centerline_edited = Signal(list)
     crossing_flip_requested = Signal(int)
     powerbase_placed = Signal(float, float)
+    powerbase_flip_requested = Signal()
     soft_radius_changed = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -148,6 +149,7 @@ class ImporterCanvas(QGraphicsView):
         self._flipped_crossings: set[int] = set()
         self._powerbase_pos_px: tuple[float, float] | None = None
         self._powerbase_locked: bool = False
+        self._powerbase_flipped: bool = False
         self._dragging_waypoint: int | None = None
         self._last_drag_pt: tuple[float, float] | None = None
         self._last_extracted: ExtractedTrack | None = None
@@ -188,9 +190,16 @@ class ImporterCanvas(QGraphicsView):
                 center = self._brush_cursor_item.rect().center()
                 self._move_tool_cursor(center.x(), center.y())
 
-    def set_powerbase_marker(self, pos_px: tuple[float, float] | None, *, locked: bool) -> None:
+    def set_powerbase_marker(
+        self,
+        pos_px: tuple[float, float] | None,
+        *,
+        locked: bool,
+        flipped: bool = False,
+    ) -> None:
         self._powerbase_pos_px = pos_px
         self._powerbase_locked = bool(locked)
+        self._powerbase_flipped = bool(flipped)
         if self._centerline_pts:
             self._redraw_centerline(self._last_extracted)
 
@@ -419,6 +428,7 @@ class ImporterCanvas(QGraphicsView):
         self._flipped_crossings.clear()
         self._powerbase_pos_px = None
         self._powerbase_locked = False
+        self._powerbase_flipped = False
         self._display_mask = None
         self._last_brush_pt = None
         self._last_drag_pt = None
@@ -561,13 +571,32 @@ class ImporterCanvas(QGraphicsView):
                     handle.setBrush(pin_brush)
                     group.addToGroup(handle)
 
-        # Draw Powerbase marker ("PB" badge; emerald = user-locked, cyan-green = auto-detected)
+        # Draw Powerbase marker ("PB" badge + side protrusion indicator nub)
         if self._powerbase_pos_px is not None:
             pbx, pby = self._powerbase_pos_px
             pb_color = QColor(16, 185, 129) if self._powerbase_locked else QColor(34, 211, 238)
             pb_pen = QPen(pb_color, 2.5)
             pb_pen.setCosmetic(True)
             pb_brush = QBrush(QColor(pb_color.red(), pb_color.green(), pb_color.blue(), 160))
+            # Draw a small side nub indicating which side the powerbase box protrudes toward
+            pb_idx = self._nearest_centerline_index(pbx, pby, max_dist=60.0)
+            if pb_idx is not None and n >= 3:
+                p_prev = self._centerline_pts[(pb_idx - 1) % n]
+                p_next = self._centerline_pts[(pb_idx + 1) % n]
+                tdx, tdy = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
+                tmag = math.hypot(tdx, tdy)
+                if tmag > 1e-6:
+                    side = -1.0 if self._powerbase_flipped else 1.0
+                    nx, ny = (-tdy / tmag) * side, (tdx / tmag) * side
+                    nub = QGraphicsEllipseItem(
+                        pbx + nx * 13.0 - 4.0,
+                        pby + ny * 13.0 - 4.0,
+                        8.0,
+                        8.0,
+                    )
+                    nub.setPen(pb_pen)
+                    nub.setBrush(pb_brush)
+                    group.addToGroup(nub)
             badge = QGraphicsEllipseItem(pbx - 10, pby - 10, 20, 20)
             badge.setPen(pb_pen)
             badge.setBrush(pb_brush)
@@ -720,11 +749,19 @@ class ImporterCanvas(QGraphicsView):
             if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER}:
                 self.set_brush_radius(self._brush_radius_px + 2)
                 return
+        if event.key() == Qt.Key.Key_F and self._tool_mode == TOOL_POWERBASE:
+            self.powerbase_flip_requested.emit()
+            return
         super().keyPressEvent(event)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         pt = self.mapToScene(event.position().toPoint())
         x, y = float(pt.x()), float(pt.y())
+
+        # Right-click in Powerbase mode flips the protruding side of the powerbase
+        if event.button() == Qt.MouseButton.RightButton and self._tool_mode == TOOL_POWERBASE:
+            self.powerbase_flip_requested.emit()
+            return
 
         # Right-click in Edit Line mode toggles a pin anchor on the nearest waypoint
         if event.button() == Qt.MouseButton.RightButton and self._tool_mode == TOOL_CENTERLINE:

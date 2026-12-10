@@ -199,6 +199,8 @@ def _inject_single_powerbase(
     nodes: list[_ChainNode],
     powerbase_parts: Sequence[CatalogPart],
     powerbase_pos_mm: tuple[float, float] | None,
+    *,
+    powerbase_flipped: bool = False,
 ) -> list[_ChainNode]:
     """Replace at most one matching-length straight piece with a single catalog Powerbase."""
     if not nodes or not powerbase_parts:
@@ -242,7 +244,7 @@ def _inject_single_powerbase(
         pb_part.entry_normal,
         old.entry_world,
         target_normal,
-        is_flipped=False,
+        is_flipped=powerbase_flipped,
     )
     exit_w = transform_local_point(
         pb_part.exit_pos[0],
@@ -250,18 +252,18 @@ def _inject_single_powerbase(
         pos[0],
         pos[1],
         rot_deg,
-        is_flipped=False,
+        is_flipped=powerbase_flipped,
     )
     exit_n = transform_local_normal(
         pb_part.exit_normal[0],
         pb_part.exit_normal[1],
         rot_deg,
-        is_flipped=False,
+        is_flipped=powerbase_flipped,
     )
     updated = list(nodes)
     updated[target_idx] = _ChainNode(
         part=pb_part,
-        is_flipped=False,
+        is_flipped=powerbase_flipped,
         position=pos,
         rotation_deg=rot_deg,
         entry_world=old.entry_world,
@@ -501,6 +503,7 @@ def fit_track_parts(
     crossings: Sequence[CrossingPoint] = (),
     flipped_crossings: Sequence[int] | set[int] = (),
     powerbase_pos_mm: tuple[float, float] | None = None,
+    powerbase_flipped: bool = False,
     max_gap_mm: float = DEFAULT_MAX_GAP_MM,
     max_angle_deg: float = DEFAULT_MAX_ANGLE_DEG,
     beam_width: int = DEFAULT_BEAM_WIDTH,
@@ -740,6 +743,7 @@ def fit_track_parts(
             chosen_nodes,
             powerbase_parts,
             powerbase_pos_mm=powerbase_pos_mm,
+            powerbase_flipped=powerbase_flipped,
         )
 
     # Compute final closure & deviation metrics

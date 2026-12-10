@@ -64,6 +64,7 @@ class ImporterDock(QWidget):
     straighten_pins_requested = Signal()
     smooth_line_requested = Signal()
     clear_pins_requested = Signal()
+    flip_powerbase_requested = Signal()
     reset_powerbase_requested = Signal()
     fit_requested = Signal(float, int)
     send_to_designer_requested = Signal()
@@ -235,14 +236,21 @@ class ImporterDock(QWidget):
             tab,
         )
         self.btn_clear_pins.clicked.connect(self.clear_pins_requested.emit)
+        self.btn_flip_powerbase = QPushButton(
+            i18n.t("importer.dock.btn_flip_powerbase", default="Flip Powerbase (F)"),
+            tab,
+        )
+        self.btn_flip_powerbase.clicked.connect(self.flip_powerbase_requested.emit)
+        line_row2.addWidget(self.btn_clear_pins)
+        line_row2.addWidget(self.btn_flip_powerbase)
+        layout.addLayout(line_row2)
+
         self.btn_auto_powerbase = QPushButton(
             i18n.t("importer.dock.btn_auto_powerbase", default="Auto Powerbase"),
             tab,
         )
         self.btn_auto_powerbase.clicked.connect(self.reset_powerbase_requested.emit)
-        line_row2.addWidget(self.btn_clear_pins)
-        line_row2.addWidget(self.btn_auto_powerbase)
-        layout.addLayout(line_row2)
+        layout.addWidget(self.btn_auto_powerbase)
 
         self.chk_auto_fit = QCheckBox(
             i18n.t("importer.dock.chk_auto_fit", default="Auto-Fit on Release"),
