@@ -97,6 +97,20 @@ def test_catalog_adapter_fallback_and_mock_engine() -> None:
             self, filter_criteria: dict[str, str] | None = None
         ) -> list[dict[str, object]]:
             del filter_criteria
+            ports_300 = [
+                {
+                    "port_id": "PORT_A",
+                    "position": {"x": 0.0, "y": 0.0},
+                    "normal": {"dx": 0.0, "dy": -1.0},
+                    "terminals": [{}, {}],
+                },
+                {
+                    "port_id": "PORT_B",
+                    "position": {"x": 0.0, "y": 300.0},
+                    "normal": {"dx": 0.0, "dy": 1.0},
+                    "terminals": [{}, {}],
+                },
+            ]
             return [
                 {
                     "part_number": "CST-S1",
@@ -105,21 +119,26 @@ def test_catalog_adapter_fallback_and_mock_engine() -> None:
                     "system_id": "custom_sys",
                     "category": "Straight",
                     "surface": {"width_mm": 160.0, "length_mm": 300.0},
-                    "ports": [
-                        {
-                            "port_id": "PORT_A",
-                            "position": {"x": 0.0, "y": 0.0},
-                            "normal": {"dx": 0.0, "dy": -1.0},
-                            "terminals": [{}, {}],
-                        },
-                        {
-                            "port_id": "PORT_B",
-                            "position": {"x": 0.0, "y": 300.0},
-                            "normal": {"dx": 0.0, "dy": 1.0},
-                            "terminals": [{}, {}],
-                        },
-                    ],
-                }
+                    "ports": ports_300,
+                },
+                {
+                    "part_number": "C8246",
+                    "name": "Side-Swipe Squeeze In",
+                    "brand_id": "custom",
+                    "system_id": "custom_sys",
+                    "category": "Chicane",
+                    "surface": {"width_mm": 160.0, "length_mm": 300.0},
+                    "ports": ports_300,
+                },
+                {
+                    "part_number": "C8234",
+                    "name": "R2 Radius 2 Banked Curve 45°",
+                    "brand_id": "custom",
+                    "system_id": "custom_sys",
+                    "category": "Banked Curve",
+                    "surface": {"width_mm": 160.0, "length_mm": 300.0},
+                    "ports": ports_300,
+                },
             ]
 
     live_adapter = CatalogAdapter(parts_engine=_StubPartsEngine())

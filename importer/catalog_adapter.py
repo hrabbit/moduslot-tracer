@@ -244,18 +244,36 @@ def _extract_xy(obj: Any) -> tuple[float, float] | None:
     return None
 
 
+_EXCLUDED_NAME_TOKENS: tuple[str, ...] = (
+    "squeeze",
+    "chicane",
+    "bottleneck",
+    "narrow",
+    "banked",
+    "crossover",
+    "lane changer",
+    "pit lane",
+    "sub-component",
+    "single-lane",
+)
+
+
 def _normalize_raw_part(raw: dict[str, Any], default_system_id: str) -> CatalogPart | None:
     """Convert a raw ``parts_manager`` dictionary into a ``CatalogPart`` if it is a 2-port piece."""
+    if raw.get("is_assembly"):
+        return None
     ports = raw.get("ports")
     if not isinstance(ports, list) or len(ports) != 2:
         return None
 
     category = str(raw.get("category", "")).strip()
     cat_lower = category.lower()
-    if cat_lower not in {"straight", "curve", "powerbase", "chicane"}:
-        # Allow basic straights/curves even if category has descriptors like "Standard Straight"
-        if "straight" not in cat_lower and "curve" not in cat_lower and "turn" not in cat_lower:
-            return None
+    if cat_lower not in {"straight", "curve", "powerbase"}:
+        return None
+
+    name_lower = str(raw.get("name", "")).strip().lower()
+    if cat_lower != "powerbase" and any(tok in name_lower for tok in _EXCLUDED_NAME_TOKENS):
+        return None
 
     p0, p1 = ports[0], ports[1]
     if not isinstance(p0, dict) or not isinstance(p1, dict):
