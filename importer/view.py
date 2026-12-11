@@ -358,6 +358,7 @@ class ImporterView(BaseView):
         systems = self._engine.catalog.get_systems(self._engine.brand_id)
         self.dock.populate_systems(systems, self._engine.system_id)
         self.canvas.set_min_curve_radius_mm(self._engine.get_min_curve_radius_mm())
+        self.canvas.set_powerbase_protrusion_side(self._engine.get_powerbase_protrusion_side())
 
     def get_toolbar_actions(self) -> list[QAction]:
         """Return ordered actions for the shell's top button bar."""
@@ -484,6 +485,7 @@ class ImporterView(BaseView):
         if isinstance(self._engine, ImporterEngine):
             self._engine.set_track_system(self._engine.brand_id, system_id)
             self.canvas.set_min_curve_radius_mm(self._engine.get_min_curve_radius_mm())
+            self.canvas.set_powerbase_protrusion_side(self._engine.get_powerbase_protrusion_side())
 
     def _on_segmentation_changed(self, mode: str, offset: int, morph_k: int) -> None:
         if isinstance(self._engine, ImporterEngine):

@@ -151,6 +151,7 @@ class ImporterCanvas(QGraphicsView):
         self._powerbase_pos_px: tuple[float, float] | None = None
         self._powerbase_locked: bool = False
         self._powerbase_flipped: bool = False
+        self._powerbase_protrusion_side: int = 1
         self._dragging_waypoint: int | None = None
         self._last_drag_pt: tuple[float, float] | None = None
         self._last_extracted: ExtractedTrack | None = None
@@ -190,6 +191,11 @@ class ImporterCanvas(QGraphicsView):
             ):
                 center = self._brush_cursor_item.rect().center()
                 self._move_tool_cursor(center.x(), center.y())
+
+    def set_powerbase_protrusion_side(self, side: int) -> None:
+        self._powerbase_protrusion_side = 1 if side >= 0 else -1
+        if self._centerline_pts:
+            self._redraw_centerline(self._last_extracted)
 
     def set_powerbase_marker(
         self,
@@ -590,8 +596,10 @@ class ImporterCanvas(QGraphicsView):
                 tdx, tdy = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
                 tmag = math.hypot(tdx, tdy)
                 if tmag > 1e-6:
+                    # Local +X maps to (+tdy, -tdx) for travel along local +Y
                     side = -1.0 if self._powerbase_flipped else 1.0
-                    nx, ny = (-tdy / tmag) * side, (tdx / tmag) * side
+                    side *= float(self._powerbase_protrusion_side)
+                    nx, ny = (tdy / tmag) * side, (-tdx / tmag) * side
                     nub = QGraphicsEllipseItem(
                         pbx + nx * 13.0 - 4.0,
                         pby + ny * 13.0 - 4.0,

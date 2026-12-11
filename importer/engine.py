@@ -409,6 +409,21 @@ class ImporterEngine(BaseEngine):
         radii = [p.radius_mm for p in parts if not p.is_straight and p.radius_mm is not None]
         return min(radii) if radii else 156.0
 
+    def get_powerbase_protrusion_side(self) -> int:
+        """Return ``+1`` if the active Powerbase protrudes toward local ``+X``, else ``-1``."""
+        parts = self._catalog.get_parts_for_system(self._system_id)
+        pbs = [p for p in parts if p.is_powerbase and p.boundary_polygon]
+        if not pbs:
+            return 1
+        pb = sorted(
+            pbs,
+            key=lambda p: (0 if "arc" in p.name.lower() else 1, -p.length_mm, p.part_number),
+        )[0]
+        cx = pb.entry_pos[0]
+        pos_ext = max((pt[0] - cx for pt in pb.boundary_polygon), default=0.0)
+        neg_ext = max((cx - pt[0] for pt in pb.boundary_polygon), default=0.0)
+        return 1 if pos_ext >= neg_ext else -1
+
     def _apply_locked_powerbase(self, extracted: ExtractedTrack) -> None:
         """Apply user-locked powerbase coordinates onto ``extracted`` without recalculating."""
         if self._manual_powerbase_px is None or not extracted.centerline_px:

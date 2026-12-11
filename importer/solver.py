@@ -202,7 +202,7 @@ def _inject_single_powerbase(
     *,
     powerbase_flipped: bool = False,
 ) -> list[_ChainNode]:
-    """Replace at most one matching-length straight piece with a single catalog Powerbase."""
+    """Replace at most one straight piece (or colinear run of straights) with a single Powerbase."""
     if not nodes or not powerbase_parts:
         return nodes
 
@@ -212,37 +212,54 @@ def _inject_single_powerbase(
         key=lambda p: (0 if "arc" in p.name.lower() else 1, -p.length_mm, p.part_number),
     )
 
-    best_candidate: tuple[float, int, CatalogPart] | None = None
-    for idx, node in enumerate(nodes):
-        if not node.part.is_straight:
+    # Candidate: (dist_to_pb, span_len, start_idx, end_idx, pb_part)
+    best_candidate: tuple[float, int, int, int, CatalogPart] | None = None
+    n = len(nodes)
+
+    for start_idx in range(n):
+        if not nodes[start_idx].part.is_straight:
             continue
-        mid_x = (node.entry_world[0] + node.exit_world[0]) * 0.5
-        mid_y = (node.entry_world[1] + node.exit_world[1]) * 0.5
-        dist = (
-            math.hypot(mid_x - powerbase_pos_mm[0], mid_y - powerbase_pos_mm[1])
-            if powerbase_pos_mm is not None
-            else float(idx)
-        )
-        for pb in ordered_pbs:
-            if abs(pb.length_mm - node.part.length_mm) <= 15.0:
-                if best_candidate is None or dist < best_candidate[0]:
-                    best_candidate = (dist, idx, pb)
+        run_len = 0.0
+        base_nrm = nodes[start_idx].exit_normal
+        for span in range(1, min(5, n - start_idx + 1)):
+            end_idx = start_idx + span - 1
+            nd = nodes[end_idx]
+            if not nd.part.is_straight:
                 break
+            if span > 1 and _angle_diff_deg(base_nrm, nd.exit_normal) > 5.0:
+                break
+            run_len += nd.part.length_mm
+            mid_x = (nodes[start_idx].entry_world[0] + nd.exit_world[0]) * 0.5
+            mid_y = (nodes[start_idx].entry_world[1] + nd.exit_world[1]) * 0.5
+            dist = (
+                math.hypot(mid_x - powerbase_pos_mm[0], mid_y - powerbase_pos_mm[1])
+                if powerbase_pos_mm is not None
+                else float(start_idx)
+            )
+            for pb in ordered_pbs:
+                if abs(pb.length_mm - run_len) <= 15.0:
+                    cand = (dist, span, start_idx, end_idx, pb)
+                    if best_candidate is None or (cand[0], cand[1]) < (
+                        best_candidate[0],
+                        best_candidate[1],
+                    ):
+                        best_candidate = cand
+                    break
 
     if best_candidate is None:
         return nodes
 
-    _dist, target_idx, pb_part = best_candidate
-    old = nodes[target_idx]
-    # Compute the incoming port normal from the entry->exit vector of the replaced straight
-    dx = old.exit_world[0] - old.entry_world[0]
-    dy = old.exit_world[1] - old.entry_world[1]
+    _dist, _span, start_idx, end_idx, pb_part = best_candidate
+    first_node = nodes[start_idx]
+    last_node = nodes[end_idx]
+    dx = last_node.exit_world[0] - first_node.entry_world[0]
+    dy = last_node.exit_world[1] - first_node.entry_world[1]
     mag = math.hypot(dx, dy)
-    target_normal = (dx / mag, dy / mag) if mag > 1e-6 else old.exit_normal
+    target_normal = (dx / mag, dy / mag) if mag > 1e-6 else first_node.exit_normal
     pos, rot_deg = compute_mated_transform(
         pb_part.entry_pos,
         pb_part.entry_normal,
-        old.entry_world,
+        first_node.entry_world,
         target_normal,
         is_flipped=powerbase_flipped,
     )
@@ -260,18 +277,17 @@ def _inject_single_powerbase(
         rot_deg,
         is_flipped=powerbase_flipped,
     )
-    updated = list(nodes)
-    updated[target_idx] = _ChainNode(
+    pb_node = _ChainNode(
         part=pb_part,
         is_flipped=powerbase_flipped,
         position=pos,
         rotation_deg=rot_deg,
-        entry_world=old.entry_world,
+        entry_world=first_node.entry_world,
         exit_world=exit_w,
         exit_normal=exit_n,
-        mid_err=old.mid_err,
+        mid_err=first_node.mid_err,
     )
-    return updated
+    return nodes[:start_idx] + [pb_node] + nodes[end_idx + 1 :]
 
 
 def _place_move(

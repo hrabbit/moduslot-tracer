@@ -288,3 +288,24 @@ def test_solver_places_at_most_one_powerbase_at_detected_location() -> None:
     flipped_pbs = [p for p in flipped_res.pieces if p.part_number == "C8435"]
     assert len(flipped_pbs) == 1
     assert flipped_pbs[0].is_flipped is True
+
+    # Verify merging two consecutive 175mm halves into one 350mm powerbase at powerbase_pos_mm
+    half_straight = next(
+        p for p in base_parts if p.is_straight and p.length_mm == pytest.approx(175.0)
+    )
+    parts_halves_only = [p for p in base_parts if not (p.is_straight and p.length_mm > 200.0)]
+    parts_halves_only.append(arc_pro)
+    assert half_straight in parts_halves_only
+    merged_res = fit_track_parts(
+        centerline,
+        parts_halves_only,
+        brand_id="scalextric",
+        system_id="scalextric_sport_132",
+        is_closed=True,
+        powerbase_pos_mm=target_pb,
+        max_gap_mm=20.0,
+    )
+    merged_pbs = [p for p in merged_res.pieces if p.part_number == "C8435"]
+    assert len(merged_pbs) == 1
+    merged_mid_y = (merged_pbs[0].entry_world_pos[1] + merged_pbs[0].exit_world_pos[1]) * 0.5
+    assert merged_mid_y > 0.0
