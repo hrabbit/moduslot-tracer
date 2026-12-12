@@ -43,6 +43,14 @@ Before modifying any code, read both bundled reference documents in `docs/`:
 - **Theming & Preferences**: Use ModuSlot QSS CSS variables (`var(--bg-surface)`,
   `var(--text-primary)`, etc.) rather than hardcoded hex colors, and return a
   **fresh** `QWidget` on every `get_preferences_widget()` call.
+- **Dock Tooltips & F1 Help**: Every interactive widget in `ImporterDock` must define
+  an i18n-backed tooltip (`importer.tooltip.*`), and `importer/docs/help/*.md` must be
+  kept in sync with toolbar/dock controls.
+- **Qt / Shiboken & Threading Safety**:
+  - After `QGraphicsScene.clear()`, reset all cached `QGraphicsItem` references to `None`
+    and guard `removeItem()` / visibility / opacity calls with `shiboken6.isValid(...)`.
+  - Because ModuSlot moves `BaseEngine` onto a dedicated background `QThread`, never pass
+    `self` as the Qt `parent` when constructing child `QThread` workers from GUI-thread calls.
 
 ## 4. Test Isolation & Quality Gates
 - Isolate all automated tests using `tmp_path` and `monkeypatch`; never read from or write
