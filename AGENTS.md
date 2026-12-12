@@ -51,3 +51,8 @@ Before modifying any code, read both bundled reference documents in `docs/`:
   - `ruff check .`
   - `ruff format --check .`
   - `QT_QPA_PLATFORM=offscreen pytest` (`>= 90%` coverage)
+
+## 5. Session Resumption Convenience
+- At the start of a new conversation in this repository, write the active Antigravity
+  Conversation ID to `.agy-conversation-id` (ignored by Git) so the user can easily
+  resume the session later.
