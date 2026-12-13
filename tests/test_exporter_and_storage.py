@@ -45,18 +45,35 @@ def test_track_json_and_handoff_payload(tmp_path: Path) -> None:
     doc = json.loads(saved.read_text(encoding="utf-8"))
     assert doc["entity_type"] == "track_set"
     assert doc["system_id"] == "scalextric_sport_132"
+    assert doc["metadata"]["track_mode"] == "analog"
+    assert doc["metadata"]["flow_direction"] == "forward"
     assert len(doc["pieces"]) == len(result.pieces)
     assert len(doc["bom"]) == len(result.bom)
     assert doc["metrics"]["is_closed"] is True
 
     seed_path = tmp_path / "tracks" / "importer_handoff.json"
-    payload = build_handoff_payload(result, name="Test Oval", seed_path=seed_path)
+    payload = build_handoff_payload(
+        result,
+        name="Test Oval",
+        seed_path=seed_path,
+        track_mode="digital",
+        flow_direction="reverse",
+    )
     assert payload["source_module"] == "importer"
     assert Path(payload["track_path"]).is_file()
+    assert payload["track_set"]["metadata"]["track_mode"] == "digital"
+    assert payload["track_set"]["metadata"]["flow_direction"] == "reverse"
     assert len(payload["pieces"]) == len(result.pieces)
 
-    raw_doc = build_track_document(result, name="Direct Doc")
+    raw_doc = build_track_document(
+        result,
+        name="Direct Doc",
+        track_mode="invalid",
+        flow_direction="invalid",
+    )
     assert raw_doc["metadata"]["source_module"] == "importer"
+    assert raw_doc["metadata"]["track_mode"] == "analog"
+    assert raw_doc["metadata"]["flow_direction"] == "forward"
 
 
 def test_bom_csv_and_json_export(tmp_path: Path) -> None:

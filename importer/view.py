@@ -332,6 +332,8 @@ class ImporterView(BaseView):
         self.dock.flip_powerbase_requested.connect(self._on_powerbase_flip_requested)
         self.dock.reset_powerbase_requested.connect(self._on_reset_powerbase)
         self.dock.fit_requested.connect(self._on_fit_requested)
+        self.dock.track_mode_changed.connect(self._on_track_mode_changed)
+        self.dock.flow_direction_changed.connect(self._on_flow_direction_changed)
         self.dock.send_to_designer_requested.connect(self.export_to_track_designer)
         self.dock.save_track_requested.connect(self.save_track_dialog)
         self.dock.export_bom_csv_requested.connect(lambda: self.export_bom_dialog("csv"))
@@ -472,6 +474,14 @@ class ImporterView(BaseView):
             self._engine.set_max_gap_mm(gap_mm)
             self._engine.set_beam_width(beam_width)
             self._engine.start_solve_async()
+
+    def _on_track_mode_changed(self, track_mode: str) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.set_track_mode(track_mode)
+
+    def _on_flow_direction_changed(self, flow_direction: str) -> None:
+        if isinstance(self._engine, ImporterEngine):
+            self._engine.set_flow_direction(flow_direction)
 
     def _on_brand_changed(self, brand_id: str) -> None:
         if not isinstance(self._engine, ImporterEngine):

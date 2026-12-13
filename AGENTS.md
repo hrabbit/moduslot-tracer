@@ -20,8 +20,8 @@ Before modifying any code, read both bundled reference documents in `docs/`:
 
 ## Architecture & Scope
 - Target **ModuSlot Module API `v1.0.0`**.
-- Read `docs/ModuSlot_Module_Developer_Handbook_v1.0.5.md` and
-  `docs/ModuSlot_Third_Party_Module_SDK_Scaffold_Guide_v1.0.3.md` before making changes.
+- Read `docs/ModuSlot_Module_Developer_Handbook.md` (`v1.0.8`) and
+  `docs/ModuSlot_Third_Party_Module_SDK_Scaffold_Guide.md` before making changes.
 - Keep all edits strictly inside this plugin repository; **never** modify installed
   `moduslot` packages or site-packages.
 - Place module-owned specifications, file format docs, and user manuals inside

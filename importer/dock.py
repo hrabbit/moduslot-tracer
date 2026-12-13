@@ -30,11 +30,15 @@ from importer.models import (
     CAL_MODE_RULER,
     DEFAULT_BEAM_WIDTH,
     DEFAULT_MAX_GAP_MM,
+    FLOW_DIRECTION_FORWARD,
+    FLOW_DIRECTION_REVERSE,
     SEG_MODE_ADAPTIVE,
     SEG_MODE_AUTO_BG,
     SEG_MODE_DARK_TRACK,
     SEG_MODE_LIGHT_TRACK,
     SEG_MODE_ROADBED_GRAY,
+    TRACK_MODE_ANALOG,
+    TRACK_MODE_DIGITAL,
     BomEntry,
     ExtractedTrack,
     SolveResult,
@@ -68,6 +72,8 @@ class ImporterDock(QWidget):
     flip_powerbase_requested = Signal()
     reset_powerbase_requested = Signal()
     fit_requested = Signal(float, int)
+    track_mode_changed = Signal(str)
+    flow_direction_changed = Signal(str)
     send_to_designer_requested = Signal()
     save_track_requested = Signal()
     export_bom_csv_requested = Signal()
@@ -318,7 +324,10 @@ class ImporterDock(QWidget):
                 ),
             )
         )
-        self.lbl_brush_size = QLabel("12 px", tab)
+        self.lbl_brush_size = QLabel(
+            f"12 {i18n.t('importer.unit.px', default='px')}",
+            tab,
+        )
         self.brush_size_slider.valueChanged.connect(self._on_brush_size_changed)
         brush_row.addWidget(self.brush_size_slider, 1)
         brush_row.addWidget(self.lbl_brush_size)
@@ -486,6 +495,54 @@ class ImporterDock(QWidget):
         form.addRow(
             i18n.t("importer.dock.beam_width", default="Solver Beam Width:"),
             self.beam_spin,
+        )
+
+        self.track_mode_combo = QComboBox(tab)
+        self.track_mode_combo.addItem(
+            i18n.t("importer.track_mode.analog", default="Analog"),
+            TRACK_MODE_ANALOG,
+        )
+        self.track_mode_combo.addItem(
+            i18n.t("importer.track_mode.digital", default="Digital"),
+            TRACK_MODE_DIGITAL,
+        )
+        self.track_mode_combo.setToolTip(
+            i18n.t(
+                "importer.tooltip.track_mode",
+                default=(
+                    "Select whether the exported track layout operates in Analog or Digital "
+                    "mode (saved in metadata.track_mode)."
+                ),
+            )
+        )
+        self.track_mode_combo.currentIndexChanged.connect(self._on_track_mode_index_changed)
+        form.addRow(
+            i18n.t("importer.dock.track_mode", default="Track Mode:"),
+            self.track_mode_combo,
+        )
+
+        self.flow_direction_combo = QComboBox(tab)
+        self.flow_direction_combo.addItem(
+            i18n.t("importer.flow_direction.forward", default="Forward"),
+            FLOW_DIRECTION_FORWARD,
+        )
+        self.flow_direction_combo.addItem(
+            i18n.t("importer.flow_direction.reverse", default="Reverse"),
+            FLOW_DIRECTION_REVERSE,
+        )
+        self.flow_direction_combo.setToolTip(
+            i18n.t(
+                "importer.tooltip.flow_direction",
+                default=(
+                    "Select travel direction relative to the start-grid / powerbase anchor "
+                    "(saved in metadata.flow_direction)."
+                ),
+            )
+        )
+        self.flow_direction_combo.currentIndexChanged.connect(self._on_flow_direction_index_changed)
+        form.addRow(
+            i18n.t("importer.dock.flow_direction", default="Flow Direction:"),
+            self.flow_direction_combo,
         )
 
         layout.addLayout(form)
@@ -702,7 +759,8 @@ class ImporterDock(QWidget):
                 i18n.t(
                     "importer.dock.status_failed",
                     default="Status: Failed ({reason})",
-                    reason=result.failure_reason or "unknown",
+                    reason=result.failure_reason
+                    or i18n.t("importer.dock.unknown_reason", default="unknown"),
                 )
             )
             self.btn_send_designer.setEnabled(False)
@@ -777,14 +835,26 @@ class ImporterDock(QWidget):
     def set_brush_size(self, radius_px: int) -> None:
         """Sync the brush size slider and label without emitting a redundant signal."""
         clamped = max(2, min(80, int(radius_px)))
+        px_unit = get_i18n().t("importer.unit.px", default="px")
         self.brush_size_slider.blockSignals(True)
         self.brush_size_slider.setValue(clamped)
         self.brush_size_slider.blockSignals(False)
-        self.lbl_brush_size.setText(f"{clamped} px")
+        self.lbl_brush_size.setText(f"{clamped} {px_unit}")
 
     def _on_brush_size_changed(self, value: int) -> None:
-        self.lbl_brush_size.setText(f"{value} px")
+        px_unit = get_i18n().t("importer.unit.px", default="px")
+        self.lbl_brush_size.setText(f"{value} {px_unit}")
         self.brush_radius_changed.emit(int(value))
+
+    def _on_track_mode_index_changed(self, _idx: int) -> None:
+        mode = self.track_mode_combo.currentData()
+        if isinstance(mode, str) and mode:
+            self.track_mode_changed.emit(mode)
+
+    def _on_flow_direction_index_changed(self, _idx: int) -> None:
+        direction = self.flow_direction_combo.currentData()
+        if isinstance(direction, str) and direction:
+            self.flow_direction_changed.emit(direction)
 
     def _on_brand_index_changed(self, _idx: int) -> None:
         bid = self.brand_combo.currentData()

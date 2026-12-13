@@ -1,6 +1,6 @@
-# ModuSlot Module Developer Handbook & API Reference (v1.0.5)
+# ModuSlot Module Developer Handbook & API Reference (v1.0.8)
 
-**Document Version**: `1.0.5`  
+**Document Version**: `1.0.8`  
 **Target API**: ModuSlot Module API `v1.0.0`  
 **Minimum Runtime**: Python `>= 3.11`, PySide6 (Qt 6), SQLite 3 (WAL mode)
 
@@ -88,7 +88,7 @@ The table below defines each manifest field and its runtime validation behavior 
 | `url` | `string` | No | `null` | Optional `https://` or `http://` URL to the project owner's homepage or GitHub repository, rendered as a clickable link in `Preferences -> Installed Modules`. |
 | `update_url` | `string` | No | `null` | Optional `https://` URL pointing to a JSON version manifest (or remote `module.json`) for on-demand SemVer update checks. |
 | `entry_point` | `string` | Yes | — | Python import path in `package.module:ClassName` format pointing to a `BaseModule` subclass. |
-| `icon` | `string` | Required if `has_view` is `true` | `"puzzle"` | Valid `IconManager` icon token for the 56px left sidebar and Preferences list. **Mandatory** for all modules with `"has_view": true`; `"puzzle"` remains the runtime fallback if omitted or when `"has_view": false`. |
+| `icon` | `string` | Required when `has_view` is `true` | `"puzzle"` | Valid `IconManager` icon token for the 56px left sidebar and Preferences list. All modules with `"has_view": true` **must** declare an explicit `icon` token; `"puzzle"` remains the runtime fallback if omitted or when `has_view` is `false`. |
 | `has_view` | `boolean` | No | `true` | Set to `false` for headless background/hardware modules with no central canvas. |
 | `dependencies` | `object` | No | `{}` | Hard peer-module requirements mapped to SemVer constraint strings. |
 | `soft_dependencies` | `object` | No | `{}` | Optional peer-module integrations mapped to SemVer constraint strings. |
@@ -196,17 +196,11 @@ def get_toolbar_actions(self) -> list[QAction | QWidget]:
     return []
 ```
 
-To keep the toolbar responsive across user preferences (`ToolButtonIconOnly`, `ToolButtonTextOnly`, `ToolButtonTextBesideIcon`) and theme swaps, every toolbar `QAction` (and any custom toolbar button) **must** provide **both**:
+To keep the toolbar responsive across all three user toolbar display preferences (**`ToolButtonIconOnly`**, **`ToolButtonTextOnly`**, **`ToolButtonTextBesideIcon`**) and theme swaps:
 
-1. **An `IconManager` icon**: Fetch wireframe icons from `IconManager` so they re-tint automatically on Dark/Light/High-Contrast theme changes.
-2. **A descriptive, translated text label**: Resolve the label via `self.context.i18n.t("<module_id>.<key>", default="...")` (or `get_i18n().t(...)`).
-
-Omitting either icon or text breaks user toolbar display preferences:
-* `ToolButtonIconOnly` renders a blank button if the icon is missing.
-* `ToolButtonTextOnly` renders a blank button if the text label is missing.
-* `ToolButtonTextBesideIcon` requires both icon and text to render cleanly.
-
-Additional toolbar guidelines:
+* **Icon + Text Parity (Mandatory)**: Every `QAction` (and any custom toolbar button) returned by `get_toolbar_actions()` **must** provide **both**:
+  1. An icon fetched from `IconManager` so wireframe icons re-tint automatically on Dark/Light/High-Contrast theme changes (omitting the icon leaves `ToolButtonIconOnly` blank).
+  2. A descriptive, translated text label resolved via `self.context.i18n.t(...)` (omitting the text leaves `ToolButtonTextOnly` blank, and `ToolButtonTextBesideIcon` requires both).
 * Use `QAction.setCheckable(True)` with an exclusive `QActionGroup` (or a segmented `QButtonGroup` pill widget) for mutually exclusive tool modes such as `[ Select | Draw ]` or `[ 2D | 3D | Split ]`.
 * Insert separator actions (`sep = QAction(self); sep.setSeparator(True)`) to group related controls cleanly.
 
@@ -359,8 +353,25 @@ Modules communicating with external hardware or microcontrollers publish and sub
 
 ModuSlot decouples user-facing text and visual styling from module code so third-party plugins inherit active translations and Dark/Light/High-Contrast themes automatically:
 
-* **Mandatory Translations (`i18n`)**: **All** user-facing strings—including menu items, toolbar actions, dock panel titles, form labels, buttons, tooltips, dialogs, status badges, preferences controls, and dynamic help topic titles—**must** be defined in `<module_id>/i18n/en.json` and resolved via `self.context.i18n.t("<module_id>.<key>", default="...")` (or `get_i18n().t("<module_id>.<key>", default="...")`). Never hardcode user-facing text as raw string literals in UI code. The lookup hierarchy checks `~/.moduslot/languages/<lang>/overrides.json`, then module dictionaries, then English fallbacks.
+* **Mandatory `i18n` Language Files**: **All** user-facing strings—menu items, toolbar actions, dock panel titles, form labels, buttons, tooltips, dialogs, status badges, and dynamic help titles—**must** be defined in `<module_id>/i18n/en.json` and resolved via `self.context.i18n.t("<module_id>.<key>", default="...")`. Never hardcode raw user-facing string literals in Python UI code. The lookup hierarchy checks `~/.moduslot/languages/<lang>/overrides.json`, then module dictionaries, then `default` English fallbacks.
 * **Theming**: Never hardcode hex colors (`#0B0F19`, `#FFFFFF`) in widget stylesheets. Use semantic object names (`setObjectName(...)`) and QSS CSS variables (`var(--bg-canvas)`, `var(--bg-surface)`, `var(--bg-card)`, `var(--border-subtle)`, `var(--text-primary)`, `var(--text-secondary)`, `var(--accent)`), and reconnect/refresh custom painted `QGraphicsScene` items on `ThemeManager.theme_changed`.
+
+### 6.4 Reading Track Layout Documents (`~/.moduslot/documents/tracks/*.json`)
+
+Modules that consume saved Track Designer layouts (such as race control or telemetry plugins) should read layout-level settings from the document's `metadata` object rather than inferring them solely from hardware part numbers (for example, dual-mode powerbases like `C8435` can operate in either analog or digital mode):
+
+| Field | Values | Default (if omitted) | Notes |
+| :--- | :--- | :--- | :--- |
+| `metadata.track_mode` | `"analog"` \| `"digital"` | `"analog"` | Automatically locked to `"digital"` when digital-only parts are installed; user-toggleable when only dual-mode parts are present. |
+| `metadata.flow_direction` | `"forward"` \| `"reverse"` | `"forward"` | Travel direction relative to the primary start-grid / powerbase anchor (`port_entry -> port_exit` vs. `port_exit -> port_entry`); locked when directional parts are present. |
+
+Always fall back cleanly to `"analog"` and `"forward"` when reading legacy `.json` track files that omit these keys:
+
+```python
+metadata = track_data.get("metadata", {})
+track_mode = metadata.get("track_mode", "analog")
+flow_direction = metadata.get("flow_direction", "forward")
+```
 
 ---
 
@@ -390,7 +401,7 @@ The following table summarizes every method on `BaseModule` in **Module API `v1.
 | `on_view_deactivated(self)` | `None` | No-op | Called when navigating away; must remain non-destructive. |
 | `is_dirty(self)` | `bool` | `False` | Checked by `MainWindow.closeEvent()` before shutdown and `ModuleManager` before deactivation. |
 | `prompt_save_dialog(self)` | `bool` | `True` | Return `False` to abort shutdown or module deactivation (user canceled). |
-| `get_toolbar_actions(self)` | `list[QAction \| QWidget]` | `[]` | Populates single-row top `QToolBar`. |
+| `get_toolbar_actions(self)` | `list[QAction \| QWidget]` | `[]` | Populates single-row top `QToolBar` (every action needs both `IconManager` icon and `i18n.t(...)` text). |
 | `get_menu_actions(self)` | `dict[str, list[QAction]]` | `{}` | Injects actions under `File`, `Edit`, `View`, `Tools`, `Help`. |
 | `get_dock_panel(self)` | `tuple[str, Optional[QWidget]]` | `("", None)` | Mounts single right-hand properties dock; never wrap in `QDockWidget`. |
 | `get_preferences_widget(self)` | `Optional[QWidget]` | `None` | Return a **fresh** widget per call implementing `save_settings()`. |
@@ -414,10 +425,10 @@ from moduslot.core.base_module import BaseEngine, BaseModule, BaseView, ModuleCo
 
 
 class MyPluginView(BaseView):
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, title_text: str, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("My Plugin Workspace"))
+        layout.addWidget(QLabel(title_text))
 
 
 class MyPluginModule(BaseModule):
@@ -440,8 +451,9 @@ class MyPluginModule(BaseModule):
         migrations_dir = Path(__file__).parent / "migrations"
         if migrations_dir.exists():
             self.context.app.db_manager.run_migrations(self.context.db_path, migrations_dir)
-        self._view = MyPluginView()
-        self._dock = QLabel("Properties")
+        t = self.context.i18n.t
+        self._view = MyPluginView(t("my_plugin.workspace_title", default="My Plugin Workspace"))
+        self._dock = QLabel(t("my_plugin.dock_placeholder", default="Properties"))
 
     def teardown(self) -> None:
         self._view = None
@@ -450,10 +462,12 @@ class MyPluginModule(BaseModule):
     def get_dock_panel(self) -> tuple[str, Optional[QWidget]]:
         if self._dock is None:
             return ("", None)
-        return ("My Plugin Properties", self._dock)
+        title = self.context.i18n.t("my_plugin.dock_title", default="My Plugin Properties")
+        return (title, self._dock)
 
     def get_menu_actions(self) -> dict[str, list[QAction]]:
-        action = QAction("Run Check", self._view)
+        label = self.context.i18n.t("my_plugin.run_check", default="Run Check")
+        action = QAction(label, self._view)
         return {"Tools": [action]}
 
     def is_dirty(self) -> bool:

@@ -347,6 +347,14 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
         assert view.prompt_save_dialog() is True
         assert view.is_dirty() is False
 
+        # Track mode & flow direction dock controls sync to engine
+        assert engine.track_mode == "analog"
+        assert engine.flow_direction == "forward"
+        view.dock.track_mode_combo.setCurrentIndex(1)
+        view.dock.flow_direction_combo.setCurrentIndex(1)
+        assert engine.track_mode == "digital"
+        assert engine.flow_direction == "reverse"
+
         # Dashboard summary card click emits active_module_changed
         switched: list[str] = []
         bus.active_module_changed.connect(switched.append)
@@ -385,4 +393,18 @@ def test_engine_memory_array_and_error_guards(tmp_path: Path) -> None:
     assert res.success is True
     assert eng.max_gap_mm > 0.0
     assert eng.beam_width >= 4
+    eng.set_track_mode("digital")
+    eng.set_flow_direction("reverse")
+    assert eng.track_mode == "digital"
+    assert eng.flow_direction == "reverse"
+    saved = eng.save_track(tmp_path / "digital_reverse.json")
+    import json
+
+    saved_doc = json.loads(saved.read_text(encoding="utf-8"))
+    assert saved_doc["metadata"]["track_mode"] == "digital"
+    assert saved_doc["metadata"]["flow_direction"] == "reverse"
+    eng.set_track_mode("invalid")
+    eng.set_flow_direction("invalid")
+    assert eng.track_mode == "analog"
+    assert eng.flow_direction == "forward"
     eng.teardown()

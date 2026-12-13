@@ -56,6 +56,8 @@ The right-hand **Track Image Importer** dock is organized into three tabs matchi
 
 - **Max Closure Gap** (`mm`): Maximum endpoint gap allowed for the fitted circuit to be marked as a **Closed Circuit** (default `15.0 mm`).
 - **Solver Beam Width** (`4–64`): Number of candidate part chains explored in parallel. Higher values improve fit accuracy on intricate layouts at a modest increase in solve time.
+- **Track Mode** (`Analog` / `Digital`): Sets `metadata.track_mode` in exported Track JSON documents and Track Designer hand-offs (defaults to `analog`).
+- **Flow Direction** (`Forward` / `Reverse`): Sets `metadata.flow_direction` relative to the primary start-grid / powerbase anchor (defaults to `forward`).
 - **Fit Catalog Parts**: Fits standard 2-lane straights, flat curves, bridge elevations, and at most one Powerbase (excluding specialty chicanes, squeeze tracks, and banked curves).
 - **Fit Metrics**: Shows Closed/Open status, total piece count, fitted vs. target track length (`m`), mean centerline deviation (`mm`), closure gap (`mm` & angle deflection `°`), and bridge/overpass count.
 - **Send to Track Designer**: Exports the fitted track and immediately switches to **Track Designer** with all ports mated.
@@ -78,3 +80,5 @@ Configure default values persisted under `importer` in `config.json`:
 - **Closure Gap Tolerance (`mm`)**
 - **Solver Beam Width**
 - **Default Image Opacity (`%`)**
+- **Default Track Mode (`Analog` / `Digital`)**
+- **Default Flow Direction (`Forward` / `Reverse`)**

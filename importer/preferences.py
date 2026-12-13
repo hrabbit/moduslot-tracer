@@ -17,14 +17,20 @@ from PySide6.QtWidgets import (
 )
 
 from importer.models import (
+    ALL_FLOW_DIRECTIONS,
     ALL_SEG_MODES,
+    ALL_TRACK_MODES,
     DEFAULT_BEAM_WIDTH,
     DEFAULT_MAX_GAP_MM,
+    FLOW_DIRECTION_FORWARD,
+    FLOW_DIRECTION_REVERSE,
     SEG_MODE_ADAPTIVE,
     SEG_MODE_AUTO_BG,
     SEG_MODE_DARK_TRACK,
     SEG_MODE_LIGHT_TRACK,
     SEG_MODE_ROADBED_GRAY,
+    TRACK_MODE_ANALOG,
+    TRACK_MODE_DIGITAL,
 )
 
 DEFAULT_IMPORTER_CONFIG: dict[str, Any] = {
@@ -34,6 +40,8 @@ DEFAULT_IMPORTER_CONFIG: dict[str, Any] = {
     "default_max_gap_mm": DEFAULT_MAX_GAP_MM,
     "default_beam_width": DEFAULT_BEAM_WIDTH,
     "default_image_opacity": 70,
+    "default_track_mode": TRACK_MODE_ANALOG,
+    "default_flow_direction": FLOW_DIRECTION_FORWARD,
 }
 
 _SEG_MODE_I18N: dict[str, tuple[str, str]] = {
@@ -42,6 +50,16 @@ _SEG_MODE_I18N: dict[str, tuple[str, str]] = {
     SEG_MODE_DARK_TRACK: ("importer.seg.dark_track", "Dark Track on Light"),
     SEG_MODE_LIGHT_TRACK: ("importer.seg.light_track", "Light Track on Dark"),
     SEG_MODE_ADAPTIVE: ("importer.seg.adaptive", "Adaptive Lighting"),
+}
+
+_TRACK_MODE_I18N: dict[str, tuple[str, str]] = {
+    TRACK_MODE_ANALOG: ("importer.track_mode.analog", "Analog"),
+    TRACK_MODE_DIGITAL: ("importer.track_mode.digital", "Digital"),
+}
+
+_FLOW_DIRECTION_I18N: dict[str, tuple[str, str]] = {
+    FLOW_DIRECTION_FORWARD: ("importer.flow_direction.forward", "Forward"),
+    FLOW_DIRECTION_REVERSE: ("importer.flow_direction.reverse", "Reverse"),
 }
 
 
@@ -109,6 +127,32 @@ class ImporterPreferencesWidget(QWidget):
             self.opacity_spin,
         )
 
+        self.track_mode_combo = QComboBox(self)
+        for mode in ALL_TRACK_MODES:
+            key, default_label = _TRACK_MODE_I18N[mode]
+            self.track_mode_combo.addItem(i18n.t(key, default=default_label), mode)
+        saved_track_mode = str(cfg.get("importer", "default_track_mode", TRACK_MODE_ANALOG))
+        idx = self.track_mode_combo.findData(saved_track_mode)
+        if idx >= 0:
+            self.track_mode_combo.setCurrentIndex(idx)
+        form.addRow(
+            i18n.t("importer.prefs.track_mode", default="Default Track Mode:"),
+            self.track_mode_combo,
+        )
+
+        self.flow_direction_combo = QComboBox(self)
+        for direction in ALL_FLOW_DIRECTIONS:
+            key, default_label = _FLOW_DIRECTION_I18N[direction]
+            self.flow_direction_combo.addItem(i18n.t(key, default=default_label), direction)
+        saved_flow = str(cfg.get("importer", "default_flow_direction", FLOW_DIRECTION_FORWARD))
+        idx = self.flow_direction_combo.findData(saved_flow)
+        if idx >= 0:
+            self.flow_direction_combo.setCurrentIndex(idx)
+        form.addRow(
+            i18n.t("importer.prefs.flow_direction", default="Default Flow Direction:"),
+            self.flow_direction_combo,
+        )
+
         layout.addLayout(form)
         layout.addStretch(1)
 
@@ -122,3 +166,5 @@ class ImporterPreferencesWidget(QWidget):
         cfg.set("importer", "default_max_gap_mm", float(self.gap_spin.value()))
         cfg.set("importer", "default_beam_width", int(self.beam_spin.value()))
         cfg.set("importer", "default_image_opacity", int(self.opacity_spin.value()))
+        cfg.set("importer", "default_track_mode", str(self.track_mode_combo.currentData()))
+        cfg.set("importer", "default_flow_direction", str(self.flow_direction_combo.currentData()))

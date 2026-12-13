@@ -11,7 +11,26 @@ from typing import Any
 
 from moduslot.core import paths
 
-from importer.models import BomEntry, SolveResult
+from importer.models import (
+    ALL_FLOW_DIRECTIONS,
+    ALL_TRACK_MODES,
+    FLOW_DIRECTION_FORWARD,
+    TRACK_MODE_ANALOG,
+    BomEntry,
+    SolveResult,
+)
+
+
+def _normalize_track_mode(track_mode: str | None) -> str:
+    if isinstance(track_mode, str) and track_mode in ALL_TRACK_MODES:
+        return track_mode
+    return TRACK_MODE_ANALOG
+
+
+def _normalize_flow_direction(flow_direction: str | None) -> str:
+    if isinstance(flow_direction, str) and flow_direction in ALL_FLOW_DIRECTIONS:
+        return flow_direction
+    return FLOW_DIRECTION_FORWARD
 
 
 def build_track_document(
@@ -19,6 +38,8 @@ def build_track_document(
     *,
     name: str = "Imported Track Layout",
     source_image: str | None = None,
+    track_mode: str = TRACK_MODE_ANALOG,
+    flow_direction: str = FLOW_DIRECTION_FORWARD,
 ) -> dict[str, Any]:
     """Serialize ``result`` into a ``TrackCircuitGraph`` / Track Designer compatible JSON dict."""
     now_iso = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -44,6 +65,8 @@ def build_track_document(
             "created_at": now_iso,
             "modified_at": now_iso,
             "units": "mm",
+            "track_mode": _normalize_track_mode(track_mode),
+            "flow_direction": _normalize_flow_direction(flow_direction),
             "source_module": "importer",
             "source_image": source_image,
         },
@@ -69,9 +92,17 @@ def save_track_json(
     *,
     name: str = "Imported Track Layout",
     source_image: str | None = None,
+    track_mode: str = TRACK_MODE_ANALOG,
+    flow_direction: str = FLOW_DIRECTION_FORWARD,
 ) -> Path:
     """Write a ModuSlot Track Designer JSON document to ``path``."""
-    doc = build_track_document(result, name=name, source_image=source_image)
+    doc = build_track_document(
+        result,
+        name=name,
+        source_image=source_image,
+        track_mode=track_mode,
+        flow_direction=flow_direction,
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     return path
@@ -83,13 +114,21 @@ def build_handoff_payload(
     name: str = "Imported Track Layout",
     source_image: str | None = None,
     seed_path: Path | None = None,
+    track_mode: str = TRACK_MODE_ANALOG,
+    flow_direction: str = FLOW_DIRECTION_FORWARD,
 ) -> dict[str, Any]:
     """Write a Track Designer hand-off file and build the ``module_switch_requested`` payload."""
     if seed_path is None:
         tracks_dir = paths.get_tracks_dir()
         tracks_dir.mkdir(parents=True, exist_ok=True)
         seed_path = tracks_dir / "importer_handoff.json"
-    doc = build_track_document(result, name=name, source_image=source_image)
+    doc = build_track_document(
+        result,
+        name=name,
+        source_image=source_image,
+        track_mode=track_mode,
+        flow_direction=flow_direction,
+    )
     seed_path.parent.mkdir(parents=True, exist_ok=True)
     seed_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     return {

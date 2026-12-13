@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from moduslot.core.i18n import get_i18n
 from moduslot.modules.base import BaseEngine
 from moduslot.services.event_bus import EventBus
 from PySide6.QtCore import QObject, QThread, Signal
@@ -20,9 +21,13 @@ from importer.exporter import (
     save_track_json,
 )
 from importer.models import (
+    ALL_FLOW_DIRECTIONS,
+    ALL_TRACK_MODES,
     DEFAULT_BEAM_WIDTH,
     DEFAULT_MAX_ANGLE_DEG,
     DEFAULT_MAX_GAP_MM,
+    FLOW_DIRECTION_FORWARD,
+    TRACK_MODE_ANALOG,
     CalibrationConfig,
     ExtractedTrack,
     PerspectiveQuad,
@@ -111,6 +116,8 @@ class ImporterEngine(BaseEngine):
         self._max_gap_mm: float = DEFAULT_MAX_GAP_MM
         self._max_angle_deg: float = DEFAULT_MAX_ANGLE_DEG
         self._beam_width: int = DEFAULT_BEAM_WIDTH
+        self._track_mode: str = TRACK_MODE_ANALOG
+        self._flow_direction: str = FLOW_DIRECTION_FORWARD
 
         self._extracted: ExtractedTrack | None = None
         self._solve_result: SolveResult | None = None
@@ -209,6 +216,34 @@ class ImporterEngine(BaseEngine):
 
     def set_beam_width(self, beam_width: int) -> None:
         self._beam_width = max(4, min(64, int(beam_width)))
+
+    @property
+    def track_mode(self) -> str:
+        """Return the active layout track mode (``analog`` or ``digital``)."""
+        return self._track_mode
+
+    def set_track_mode(self, track_mode: str) -> None:
+        """Set the layout track mode (``analog`` or ``digital``) for exported documents."""
+        normalized = track_mode if track_mode in ALL_TRACK_MODES else TRACK_MODE_ANALOG
+        if normalized != self._track_mode:
+            self._track_mode = normalized
+            if self._solve_result is not None:
+                self.set_dirty(True)
+
+    @property
+    def flow_direction(self) -> str:
+        """Return the active travel flow direction (``forward`` or ``reverse``)."""
+        return self._flow_direction
+
+    def set_flow_direction(self, flow_direction: str) -> None:
+        """Set the travel flow direction (``forward`` or ``reverse``) for exported documents."""
+        normalized = (
+            flow_direction if flow_direction in ALL_FLOW_DIRECTIONS else FLOW_DIRECTION_FORWARD
+        )
+        if normalized != self._flow_direction:
+            self._flow_direction = normalized
+            if self._solve_result is not None:
+                self.set_dirty(True)
 
     @property
     def is_dirty(self) -> bool:
@@ -514,7 +549,9 @@ class ImporterEngine(BaseEngine):
     def start_extract_async(self) -> None:
         """Run image extraction on a background ``QThread``."""
         if self._raw_bgr is None:
-            self.error_occurred.emit("Load a track image first.")
+            self.error_occurred.emit(
+                get_i18n().t("importer.error.no_image", default="Load a track image first.")
+            )
             return
         self.wait_for_worker(1000)
         bgr = self._raw_bgr.copy()
@@ -547,7 +584,12 @@ class ImporterEngine(BaseEngine):
     def start_solve_async(self) -> None:
         """Run part fitting on a background ``QThread``."""
         if self._extracted is None or not self._extracted.centerline_mm:
-            self.error_occurred.emit("Extract a track centerline before fitting parts.")
+            self.error_occurred.emit(
+                get_i18n().t(
+                    "importer.error.no_centerline",
+                    default="Extract a track centerline before fitting parts.",
+                )
+            )
             return
         self.wait_for_worker(1000)
         self._apply_locked_powerbase(self._extracted)
@@ -635,6 +677,8 @@ class ImporterEngine(BaseEngine):
             path,
             name=track_name,
             source_image=str(self._image_path) if self._image_path else None,
+            track_mode=self._track_mode,
+            flow_direction=self._flow_direction,
         )
         self.set_dirty(False)
         if self._event_bus is not None:
@@ -651,6 +695,8 @@ class ImporterEngine(BaseEngine):
             name=track_name,
             source_image=str(self._image_path) if self._image_path else None,
             seed_path=seed_path,
+            track_mode=self._track_mode,
+            flow_direction=self._flow_direction,
         )
 
     def export_bom(self, path: Path, *, fmt: str = "csv") -> Path:

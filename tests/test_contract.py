@@ -176,6 +176,8 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
         assert callable(getattr(prefs_a, "save_settings", None))
         prefs_a.save_settings()
         assert cfg.get("importer", "default_max_gap_mm") is not None
+        assert cfg.get("importer", "default_track_mode") == "analog"
+        assert cfg.get("importer", "default_flow_direction") == "forward"
 
         card = mod.get_dashboard_widget()
         assert isinstance(card, QWidget)
