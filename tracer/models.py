@@ -1,4 +1,4 @@
-"""Core data models for the ModuSlot Track Image Importer module."""
+"""Core data models for the ModuSlot Tracer module."""
 
 from __future__ import annotations
 
@@ -210,7 +210,7 @@ class SolveResult:
 
 @dataclass(frozen=True)
 class ImportHistoryRecord:
-    """Persisted record of a completed track image import in ``importer.db``."""
+    """Persisted record of a completed track image import in ``tracer.db``."""
 
     record_id: int
     image_path: str

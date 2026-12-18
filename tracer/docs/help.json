@@ -2,12 +2,12 @@
   "topics": [
     {
       "id": "overview",
-      "title": "Importer Overview & Toolbar",
+      "title": "Tracer Overview & Toolbar",
       "file": "help/overview.md",
-      "category": "Importer",
+      "category": "Tracer",
       "order": 10,
       "keywords": [
-        "importer",
+        "tracer",
         "overview",
         "toolbar",
         "shortcuts",
@@ -25,7 +25,7 @@
       "id": "calibration_and_fitting",
       "title": "Properties Panel, Calibration & Part Fitting",
       "file": "help/calibration_and_fitting.md",
-      "category": "Importer",
+      "category": "Tracer",
       "order": 20,
       "keywords": [
         "calibration",

@@ -1,7 +1,7 @@
-# ModuSlot Module Developer Handbook & API Reference (v1.0.8)
+# ModuSlot Module Developer Handbook & API Reference (v1.1.0)
 
-**Document Version**: `1.0.8`  
-**Target API**: ModuSlot Module API `v1.0.0`  
+**Document Version**: `1.1.0`  
+**Target API**: ModuSlot Module API `v1.1.0`  
 **Minimum Runtime**: Python `>= 3.11`, PySide6 (Qt 6), SQLite 3 (WAL mode)
 
 ModuSlot is engineered as a zero-knowledge microkernel desktop workbench rather than a monolithic application. The host shell (`moduslot.ui`) provides window framing, navigation, an embedded MQTT broker, isolated SQLite storage, theming, localization, and dependency resolution without any compile-time imports or hardcoded identifiers for domain modules. Every functional capability—whether a CAD workspace, a hardware telemetry bridge, or a third-party plugin—operates behind the unified `BaseModule` contract.
@@ -204,18 +204,38 @@ To keep the toolbar responsive across all three user toolbar display preferences
 * Use `QAction.setCheckable(True)` with an exclusive `QActionGroup` (or a segmented `QButtonGroup` pill widget) for mutually exclusive tool modes such as `[ Select | Draw ]` or `[ 2D | 3D | Split ]`.
 * Insert separator actions (`sep = QAction(self); sep.setSeparator(True)`) to group related controls cleanly.
 
-### 4.2 Single Right-Hand Properties Dock (`get_dock_panel`)
+### 4.2 Multi-Panel Dockable Workspace (`get_dock_panels` & `DockPanelSpec`)
 
-The shell maintains **at most one** right-hand `QDockWidget` (`280px` default width, resizable `220px–480px`), positioned strictly below the button bar and controllable via the `View` menu. Implement:
+The shell provides a native Qt multi-dock workspace (`setDockNestingEnabled(True)`) supporting tabbing (`tabifyDockWidget`), stacking/splitting (`splitDockWidget`), dragging across all four dock areas (`Left`, `Right`, `Top`, `Bottom`), and floating to independent windows. Implement:
 
 ```python
-def get_dock_panel(self) -> tuple[str, Optional[QWidget]]:
-    return ("", None)
+from PySide6.QtCore import Qt
+from moduslot.modules.base import DockPanelSpec
+
+
+def get_dock_panels(self) -> list[DockPanelSpec]:
+    return [
+        DockPanelSpec(
+            panel_id="properties",
+            title=self.context.i18n.t("my_plugin.dock_title", default="Properties"),
+            widget=self.dock_widget,
+            area=Qt.DockWidgetArea.RightDockWidgetArea,
+        )
+    ]
 ```
 
-* Return `("Panel Title", self.dock_widget)` when the module exposes a properties, inspector, or generator panel. Do **not** wrap `self.dock_widget` in your own `QDockWidget`—the shell supplies the outer dock frame and title bar.
-* Return `("", None)` if your module does not use a side panel; the shell hides the right dock automatically.
-* If your module needs multiple sub-panels (such as runtime diagnostics alongside tunable profiles), embed a `QTabWidget` inside the single returned `QWidget` rather than attempting to register a second dock.
+* Return one or more `DockPanelSpec` entries (`panel_id`, `title`, `widget`, `area`, optional `split_with` / `split_orientation`, `tabify_with`, `allowed_areas`, and `visible`). Do **not** wrap `widget` in your own `QDockWidget`—the shell creates a `QDockWidget` with deterministic `objectName = f"{module_id}.{panel_id}"`, exposes its `toggleViewAction()` in the **View** menu, and persists the user's layout per module under `ui.dock_layouts.<module_id>` in `ConfigManager`.
+* Return `[]` if your module does not use side panels.
+* **Contextual Visibility**: Override `should_show_dock_panel(self, panel_id: str = "") -> bool` (default `True`) to hide panels when a sub-view has no editable context (for example, a read-only History tab), and call `self.sync_dock_panels()` whenever that state changes. `MainWindow` hides the panels without overwriting the user's saved layout.
+* **Layout Reset & Multi-Monitor Safety**: Users can restore any module's default `DockPanelSpec` arrangement via **View → Reset Panel Layout**, and off-screen floating docks are automatically clamped back into view if a monitor is disconnected.
+
+> **Migrating External Modules from the Legacy Single-Dock Hook**: If an older third-party module returned `(title, widget)` from a single-dock method, replace it with:
+> ```python
+> def get_dock_panels(self) -> list[DockPanelSpec]:
+>     if self._dock is None:
+>         return []
+>     return [DockPanelSpec(panel_id="properties", title="My Properties", widget=self._dock)]
+> ```
 
 ### 4.3 Preferences Panel (`get_preferences_widget` & `save_settings`)
 
@@ -249,6 +269,8 @@ Modules can surface lightweight operational indicators and summary metrics outsi
 
 * **Status Bar (`get_status_bar_widgets(self) -> list[QWidget]`)**: Return compact status pills (such as hardware connection LEDs). On `teardown()`, hide your status widgets and stop polling; the shell also toggles visibility automatically via `refresh_status_bar_modules()` when modules are enabled or disabled in Preferences.
 * **Dashboard (`get_dashboard_widget(self) -> Optional[QWidget]`)**: Return a compact summary card widget (`QFrame`) for the home `dashboard` module to display live counts, recent documents, or hardware status without `dashboard` needing any static import of your module.
+  * **Per-Module Visibility Preference**: Guard `get_dashboard_widget()` with `if not self.is_dashboard_widget_visible(): return None`. `BaseModule.is_dashboard_widget_visible()` checks `module_settings.<module_id>.show_dashboard_widget` (and `modules.<module_id>.show_dashboard_widget`, defaulting to `True`).
+  * **Live Refresh (`EventBus.dashboard_changed`)**: Expose a **Dashboard Widget** preference section (`DashboardWidgetPreferencesSection` or `ModuleDashboardPreferencesWidget` from `moduslot.ui.preferences.dashboard_section`) in `get_preferences_widget()` and emit `event_bus.dashboard_changed.emit()` in `save_settings()` so `dashboard` adds or removes the card immediately without restarting.
 
 ### 4.6 Integrated Help System (`get_help_topics`, `get_active_help_topic_id` & `docs/help.json`)
 
@@ -295,6 +317,44 @@ ModuSlot provides a unified, searchable, modeless Help Browser (`Help -> ModuSlo
 
 4. **Cross-Topic Links**:
    Inside Markdown help files, link to other registered topics using `moduslot-help://<topic_id>` (for example, `[Snapping](moduslot-help://track_designer.snapping)`). Standard `https://` links open in the system browser.
+
+### 4.7 Opt-In Inline Summaries, Click-Through Help (`HelpLinkButton`) & Illustrated Help Images
+
+ModuSlot provides an **opt-in two-tier in-app help pattern** (`moduslot.ui.widgets.help_link`) so end users can understand controls at a glance and click straight into detailed documentation without coupling modules to `MainWindow`:
+
+1. **Tier 1 — Localized Tooltips (`attach_help_tooltip_key` / `attach_help_tooltip`)**:
+   Every tooltip and inline summary **must** be stored in `<module_id>/i18n/en.json` under `<module_id>.help.<key>` and resolved via `i18n.t(...)` (never hardcoded untranslated strings):
+   ```python
+   from moduslot.ui.widgets.help_link import attach_help_tooltip_key
+
+   attach_help_tooltip_key(
+       self.mode_combo,
+       "my_plugin.help.mode",
+       "Explain what this option changes and why a user would pick it.",
+       i18n=self.context.i18n,
+   )
+   ```
+2. **Tier 2 — Compact `?` Click-Through Links (`HelpLinkButton` & `EventBus.help_requested`)**:
+   Place a `HelpLinkButton` beside section headers or toolbars to open `HelpDialog` directly to a registered `topic_id` over `EventBus.help_requested(topic_id)`:
+   ```python
+   from moduslot.ui.widgets.help_link import HelpLinkButton
+
+   help_btn = HelpLinkButton(
+       "my_plugin.overview",
+       self.context.i18n.t(
+           "my_plugin.help.overview_topic",
+           default="Open detailed help for My Plugin.",
+       ),
+       event_bus=self.context.event_bus,
+       i18n=self.context.i18n,
+       parent=self,
+   )
+   ```
+   Any module widget can also emit `self.context.event_bus.help_requested.emit("<topic_id>")` directly. If an unknown `topic_id` is requested, `HelpDialog` falls back gracefully to the module's overview topic or workbench home without raising.
+3. **Illustrated Help Pages (`<module_id>/docs/help/images/`)**:
+   Store screenshots and diagrams under `<module_id>/docs/help/images/` and embed them with relative Markdown links such as `![Settings](images/settings.png)`. Both `HelpDialog` and `scripts/sync_wiki.py` resolve and mirror these images automatically (and `scripts/sync_wiki.py --check` validates that every image path and `HelpLinkButton` `topic_id` resolves).
+4. **Full Legacy & Third-Party Backwards Compatibility**:
+   `HelpLinkButton`, `attach_help_tooltip_key`, `docs/help/`, and `docs/help/images/` are **strictly opt-in**. Legacy or third-party modules without tooltips, `?` buttons, or help files continue to load, validate, and run with zero warnings or errors.
 
 ---
 
@@ -371,7 +431,18 @@ Always fall back cleanly to `"analog"` and `"forward"` when reading legacy `.jso
 metadata = track_data.get("metadata", {})
 track_mode = metadata.get("track_mode", "analog")
 flow_direction = metadata.get("flow_direction", "forward")
+io_nodes = track_data.get("io_nodes", [])
 ```
+
+#### Configured Track Sensors & I/O (`io_nodes` + `IoDiscoveryRegistry`)
+
+Track layouts store configured sensors and actuators in the optional top-level `io_nodes` list (see `ModuSlot_Track_Designer_File_Specification` Section 3.5). Each entry describes a logical `role` (`lap_gate`, `sector_gate`, `pit_entry`, `pit_exit`, `speed_trap`, `start_lights`, `flag_indicator`, `power_relay`), its physical anchor (`instance_id`, `lane`, `offset_mm`), and its `bound_endpoint` (`"<module_id>/<device_id>/<endpoint_id>"`).
+
+Because modules never import each other directly, both I/O **providers** (hardware bridges, virtual units, simulators) and **consumers** (race control, telemetry, displays) interface exclusively through `self.context.io_registry` (`IoDiscoveryRegistry`), `self.context.mqtt_service`, and `self.context.event_bus`. See **`ModuSlot_IO_Discovery_Contract.md`** for the complete `IoDeviceManifest` / `IoEndpoint` schemas, standardized `kind` taxonomy (`trigger`, `lights`, `relay`, `race_control`, `car_control`, `display`), MQTT topic patterns, and reactive lifecycle rules:
+
+* **Inspect live devices & endpoints**: Call `io_registry.list_devices(online_only=True)` or `io_registry.list_endpoints(direction="input" | "output")` to check which `bound_endpoint` keys from `io_nodes` are currently online and what `commands` outputs support.
+* **Receive sensor triggers**: Connect to `io_registry.io_event_received(endpoint_key: str, payload: dict)` and match `endpoint_key` against the track's `io_nodes` (e.g., `role == "lap_gate"` or `"sector_gate"`).
+* **Drive track outputs**: Call `io_registry.send_output_command(self.context.mqtt_service, endpoint_key, payload)` for bound `start_lights`, `flag_indicator`, or `power_relay` nodes.
 
 ---
 
@@ -383,7 +454,7 @@ All tests for a module live inside `<module_dir>/tests/` and must adhere to the 
 
 * **Strict Isolation**: Never read from or write to `~/.moduslot/`. Override paths with `pytest`'s `tmp_path` and `monkeypatch` fixtures.
 * **Coverage & Linting**: Maintain `>= 90%` branch and line coverage (`pytest --cov=<module> --cov-fail-under=90`), pass `ruff check .` and `ruff format --check .`, and never use `# noqa` or `# type: ignore` suppressions.
-* **Contract Tests**: Verify `get_dock_panel()` returns a 2-tuple `(str, Optional[QWidget])`, `get_preferences_widget()` can be opened and closed multiple times without Shiboken lifetime errors, `teardown()` halts all worker threads, and `is_dirty()` / `prompt_save_dialog()` handle cancel safely.
+* **Contract Tests**: Verify `get_dock_panels()` returns a `list[DockPanelSpec]`, `get_preferences_widget()` can be opened and closed multiple times without Shiboken lifetime errors, `teardown()` halts all worker threads, and `is_dirty()` / `prompt_save_dialog()` handle cancel safely.
 
 ### 7.2 Module API `v1.0.0` Contract Summary
 
@@ -403,7 +474,8 @@ The following table summarizes every method on `BaseModule` in **Module API `v1.
 | `prompt_save_dialog(self)` | `bool` | `True` | Return `False` to abort shutdown or module deactivation (user canceled). |
 | `get_toolbar_actions(self)` | `list[QAction \| QWidget]` | `[]` | Populates single-row top `QToolBar` (every action needs both `IconManager` icon and `i18n.t(...)` text). |
 | `get_menu_actions(self)` | `dict[str, list[QAction]]` | `{}` | Injects actions under `File`, `Edit`, `View`, `Tools`, `Help`. |
-| `get_dock_panel(self)` | `tuple[str, Optional[QWidget]]` | `("", None)` | Mounts single right-hand properties dock; never wrap in `QDockWidget`. |
+| `get_dock_panels(self)` | `list[DockPanelSpec]` | `[]` | Mounts one or more independent dockable `QDockWidget` panels with persisted per-module layouts (`ui.dock_layouts.<module_id>`); never wrap widgets in `QDockWidget`. |
+| `should_show_dock_panel(self, panel_id)` | `bool` | `True` | Controls contextual visibility of a panel without overwriting the user's saved layout; notify shell via `sync_dock_panels()`. |
 | `get_preferences_widget(self)` | `Optional[QWidget]` | `None` | Return a **fresh** widget per call implementing `save_settings()`. |
 | `get_status_bar_widgets(self)` | `list[QWidget]` | `[]` | Compact status pills toggled on enable/disable. |
 | `get_dashboard_widget(self)` | `Optional[QWidget]` | `None` | Optional summary card rendered on the home Dashboard. |
@@ -459,11 +531,11 @@ class MyPluginModule(BaseModule):
         self._view = None
         self._dock = None
 
-    def get_dock_panel(self) -> tuple[str, Optional[QWidget]]:
+    def get_dock_panels(self) -> list[DockPanelSpec]:
         if self._dock is None:
-            return ("", None)
+            return []
         title = self.context.i18n.t("my_plugin.dock_title", default="My Plugin Properties")
-        return (title, self._dock)
+        return [DockPanelSpec(panel_id="properties", title=title, widget=self._dock)]
 
     def get_menu_actions(self) -> dict[str, list[QAction]]:
         label = self.context.i18n.t("my_plugin.run_check", default="Run Check")

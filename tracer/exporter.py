@@ -11,7 +11,7 @@ from typing import Any
 
 from moduslot.core import paths
 
-from importer.models import (
+from tracer.models import (
     ALL_FLOW_DIRECTIONS,
     ALL_TRACK_MODES,
     FLOW_DIRECTION_FORWARD,
@@ -67,7 +67,7 @@ def build_track_document(
             "units": "mm",
             "track_mode": _normalize_track_mode(track_mode),
             "flow_direction": _normalize_flow_direction(flow_direction),
-            "source_module": "importer",
+            "source_module": "tracer",
             "source_image": source_image,
         },
         "pieces": pieces,
@@ -121,7 +121,7 @@ def build_handoff_payload(
     if seed_path is None:
         tracks_dir = paths.get_tracks_dir()
         tracks_dir.mkdir(parents=True, exist_ok=True)
-        seed_path = tracks_dir / "importer_handoff.json"
+        seed_path = tracks_dir / "tracer_handoff.json"
     doc = build_track_document(
         result,
         name=name,
@@ -132,7 +132,7 @@ def build_handoff_payload(
     seed_path.parent.mkdir(parents=True, exist_ok=True)
     seed_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     return {
-        "source_module": "importer",
+        "source_module": "tracer",
         "track_path": str(seed_path),
         "track_set": doc,
         "pieces": doc["pieces"],

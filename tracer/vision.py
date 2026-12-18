@@ -12,7 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from importer.models import (
+from tracer.models import (
     CAL_MODE_RULER,
     SEG_MODE_ADAPTIVE,
     SEG_MODE_AUTO_BG,

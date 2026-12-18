@@ -1,7 +1,7 @@
-# ModuSlot Third-Party Module SDK & Scaffold Guide (v1.0.3)
+# ModuSlot Third-Party Module SDK & Scaffold Guide (v1.0.5)
 
 **Target API**: ModuSlot Module API `v1.0.0`  
-**Companion Reference**: `ModuSlot_Module_Developer_Handbook_v1.0.5.md`  
+**Companion References**: `ModuSlot_Module_Developer_Handbook.md`, `ModuSlot_IO_Discovery_Contract.md`  
 **Recommended Setup**: Importable `moduslot` package in an isolated virtual environment (Option A)
 
 This guide gives a developer or AI coding agent (`agy`) everything needed to bootstrap, develop, test, and smoke-test a standalone third-party ModuSlot module from a clean directory—**without modifying or having write access to the main ModuSlot framework repository**.
@@ -19,8 +19,9 @@ moduslot-<module-slug>/
 ├── pyproject.toml                                 # ruff + pytest + coverage config
 ├── .gitignore
 ├── docs/
-│   ├── ModuSlot_Module_Developer_Handbook_v1.0.5.md
-│   └── ModuSlot_Third_Party_Module_SDK_Scaffold_Guide_v1.0.3.md
+│   ├── ModuSlot_Module_Developer_Handbook.md
+│   ├── ModuSlot_IO_Discovery_Contract.md
+│   └── ModuSlot_Third_Party_Module_SDK_Scaffold_Guide.md
 ├── <module_id>/                                   # Distributable plugin directory
 │   ├── __init__.py
 │   ├── module.json
@@ -43,7 +44,7 @@ moduslot-<module-slug>/
 When `<module_id>/` is linked into `~/.moduslot/modules/<module_id>`, ModuSlot only sees the clean plugin package—not `.git/`, `.venv/`, `tests/`, or `docs/`.
 
 **Repo-root `docs/` vs. `<module_id>/docs/`**:
-* `docs/` (repo root) holds **host framework** references (`ModuSlot_Module_Developer_Handbook_v1.0.5.md`, `ModuSlot_Third_Party_Module_SDK_Scaffold_Guide_v1.0.3.md`).
+* `docs/` (repo root) holds **host framework** references (`ModuSlot_Module_Developer_Handbook.md`, `ModuSlot_IO_Discovery_Contract.md`, `ModuSlot_Third_Party_Module_SDK_Scaffold_Guide.md`).
 * `<module_id>/docs/` holds **module-owned** documentation (file format specs, catalog manuals, architecture notes), matching built-in `modules/<module_id>/docs/`.
 
 ---
@@ -89,7 +90,7 @@ ruff format --check .
 All tests must be strictly isolated:
 * Never read from or write to `~/.moduslot/`.
 * Use `pytest`'s `tmp_path` and `monkeypatch` fixtures for SQLite databases, config files, and documents.
-* Verify `get_dock_panel()` tuple shape, `get_preferences_widget()` repeated open/close safety, `teardown()`, and `is_dirty()` / `prompt_save_dialog()` cancel handling.
+* Verify `get_dock_panels()` returns `list[DockPanelSpec]`, `get_preferences_widget()` repeated open/close safety, `teardown()`, and `is_dirty()` / `prompt_save_dialog()` cancel handling.
 
 ### Layer 2 — Live App Integration Smoke Test (Isolated `HOME`)
 Never launch ModuSlot against the user's personal `~/.moduslot/` directory during automated agent runs. Instead, use a temporary directory as an isolated `HOME` (for example, via `init-module --symlink --moduslot-home <temp_home>/.moduslot`), then launch ModuSlot headlessly with `QT_QPA_PLATFORM=offscreen python -m moduslot` and `HOME` pointing to `<temp_home>`.
@@ -106,13 +107,13 @@ Inspect `<temp_home>/.moduslot/logs/moduslot.log` to confirm:
 
 ### 5.1 `AGENTS.md` (Place at Repo Root)
 Include scoped guidelines for `agy` at the root of the plugin repository:
-- Target **ModuSlot Module API `v1.0.0`** and reference `docs/ModuSlot_Module_Developer_Handbook_v1.0.5.md`.
+- Target **ModuSlot Module API `v1.0.0`** and reference `docs/ModuSlot_Module_Developer_Handbook.md` (and `docs/ModuSlot_IO_Discovery_Contract.md` for hardware/sensor/actuator I/O).
 - Keep all edits strictly inside the plugin repository (do not touch installed `moduslot` packages).
+- **Sidebar Icon**: Every module with `"has_view": true` **must** declare a valid `IconManager` icon token in `<module_id>/module.json` (`"icon": "..."`) for the 56px left sidebar and Preferences list.
+- **Toolbar Icon & Text Parity**: Every `QAction` returned by `get_toolbar_actions()` **must** provide both an `IconManager` icon and a translated text label so `ToolButtonIconOnly`, `ToolButtonTextOnly`, and `ToolButtonTextBesideIcon` modes all render cleanly.
+- **Mandatory `i18n` Usage**: All user-facing strings (menus, toolbar actions, dock titles, labels, buttons, tooltips, dialogs, status badges, and dynamic help titles) **must** live in `<module_id>/i18n/en.json` and be resolved via `self.context.i18n.t("<module_id>.<key>", default="...")`.
 - Isolate all tests with `tmp_path` / `monkeypatch` rather than `~/.moduslot/`.
 - Use ModuSlot QSS CSS variables (`var(--bg-surface)`, `var(--text-primary)`) rather than hardcoded hex colors, and return a fresh widget on every `get_preferences_widget()` call.
-- Declare a valid `IconManager` `icon` token in `<module_id>/module.json` whenever `"has_view": true` so the 56px sidebar and Preferences list display a proper icon.
-- Ensure every toolbar `QAction` returned by `get_toolbar_actions()` (and any custom toolbar button) sets **both** an `IconManager` icon and a translated `i18n.t(...)` text label so `ToolButtonIconOnly`, `ToolButtonTextOnly`, and `ToolButtonTextBesideIcon` modes all render cleanly.
-- Route **all** user-facing strings (menus, toolbar actions, dock titles, form labels, buttons, tooltips, dialogs, preferences, status badges, and help topic titles) through `<module_id>/i18n/en.json` and `self.context.i18n.t(...)` / `get_i18n().t(...)`—never hardcode raw UI text literals.
 - Require `ruff check .`, `ruff format --check .`, and `QT_QPA_PLATFORM=offscreen pytest` (`>= 90%` coverage) before committing.
 
 ### 5.2 `pyproject.toml` (Place at Repo Root)
@@ -172,8 +173,9 @@ CREATE TABLE IF NOT EXISTS plugin_records (
 ```json
 {
   "my_plugin.title": "My Plugin",
+  "my_plugin.workspace_title": "My Plugin Workspace",
   "my_plugin.dock_title": "My Plugin Properties",
-  "my_plugin.settings_title": "My Plugin settings"
+  "my_plugin.run_check": "Run Check"
 }
 ```
 
@@ -199,7 +201,34 @@ Register module help pages declaratively so `Help -> ModuSlot Help` (`F1`) disco
 # My Plugin
 
 Welcome to **My Plugin**. Use this space to document workflows, shortcuts, and settings.
+
+![My Plugin Panel](images/panel.png)
 ```
+
+#### Optional Inline Tooltips & `?` Click-Through Help
+
+To pair localized tooltips with a compact `?` button that jumps straight to your module's help page (using `EventBus.help_requested`, with zero imports from `MainWindow`):
+
+```python
+from moduslot.ui.widgets.help_link import HelpLinkButton, attach_help_tooltip_key
+
+attach_help_tooltip_key(
+    my_checkbox,
+    "my_plugin.help.enable_feature",
+    "Enable live telemetry streaming for this controller.",
+    i18n=i18n,
+)
+
+help_btn = HelpLinkButton(
+    "my_plugin.overview",
+    i18n.t("my_plugin.help.overview_topic", default="Open My Plugin help."),
+    event_bus=event_bus,
+    i18n=i18n,
+    parent=self,
+)
+```
+
+> **Legacy Compatibility Note:** Inline tooltips, `HelpLinkButton`, and `docs/help/images/` are completely opt-in. Existing or minimal modules that omit them continue to load and pass validation cleanly.
 
 ### 5.7 `tests/test_contract.py`
 ```python
@@ -238,6 +267,7 @@ def test_manifest_valid() -> None:
     assert data["id"] == "my_plugin"
     assert data["api_version"] == "1.0.0"
     assert data["entry_point"] == "my_plugin.module:MyPluginModule"
+    assert isinstance(data.get("icon"), str) and data["icon"].strip()
 
 
 def test_lifecycle_and_contracts(qtbot, tmp_path: Path) -> None:
@@ -248,8 +278,8 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path) -> None:
     assert mod.get_id() == "my_plugin"
     assert mod.get_view() is not None
 
-    dock_title, dock_widget = mod.get_dock_panel()
-    assert isinstance(dock_title, str)
+    dock_panels = mod.get_dock_panels()
+    assert isinstance(dock_panels, list)
 
     prefs_a = mod.get_preferences_widget()
     prefs_b = mod.get_preferences_widget()
@@ -267,11 +297,10 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path) -> None:
 
 ## 6. Agent Bootstrapping & Compliance Checklist
 
-When handing a fresh directory to `agy` (and before submitting a module), confirm these items are satisfied:
-1. `docs/ModuSlot_Module_Developer_Handbook_v1.0.5.md` and this guide are present in `docs/`.
-2. `AGENTS.md` and `pyproject.toml` exist at the repository root.
-3. `.venv/` is activated with `moduslot`, `pytest`, `pytest-qt`, `pytest-cov`, and `ruff` installed.
-4. `QT_QPA_PLATFORM=offscreen pytest`, `ruff check .`, and `ruff format --check .` pass on the initial scaffold before feature work begins.
-5. `icon` is set to a valid `IconManager` token in `<module_id>/module.json` whenever `"has_view": true`.
-6. Every toolbar `QAction` returned by `get_toolbar_actions()` provides **both** an `IconManager` icon and an `i18n.t(...)` translated text label for `ToolButtonIconOnly`, `ToolButtonTextOnly`, and `ToolButtonTextBesideIcon` parity.
-7. All user-facing strings are stored in `<module_id>/i18n/en.json` and resolved via `self.context.i18n.t(...)` / `get_i18n().t(...)` with no hardcoded UI text literals.
+When handing a fresh directory to `agy`, confirm these items are present and enforced:
+1. `docs/ModuSlot_Module_Developer_Handbook.md` and `docs/ModuSlot_Third_Party_Module_SDK_Scaffold_Guide.md` in `docs/`.
+2. `AGENTS.md` and `pyproject.toml` at the repository root.
+3. `<module_id>/module.json` defines an explicit `icon` token when `"has_view": true`.
+4. Every `QAction` returned by `get_toolbar_actions()` sets both an `IconManager` icon and `i18n.t(...)` text (`ToolButtonIconOnly`, `ToolButtonTextOnly`, `ToolButtonTextBesideIcon`).
+5. All user-facing strings are stored in `<module_id>/i18n/en.json` and resolved via `self.context.i18n.t(...)`.
+6. `.venv/` activated with `moduslot`, `pytest`, `pytest-qt`, `pytest-cov`, and `ruff` installed, and `QT_QPA_PLATFORM=offscreen pytest` passes before any feature work begins.

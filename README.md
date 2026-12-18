@@ -1,6 +1,6 @@
-# ModuSlot Track Image Importer (`importer`)
+# ModuSlot Tracer (`tracer`)
 
-A third-party **ModuSlot** module (Module API `v1.0.0`) that converts overhead slot car track photos and diagrams into ModuSlot catalog parts, Track Designer layouts, and itemized Bills of Materials (BOM).
+A third-party **ModuSlot** module (Module API `v1.0.0`) that traces overhead slot car track photos and diagrams into ModuSlot catalog parts, Track Designer layouts, and itemized Bills of Materials (BOM).
 
 ## Features
 
@@ -13,7 +13,7 @@ A third-party **ModuSlot** module (Module API `v1.0.0`) that converts overhead s
   - Set `metadata.track_mode` (`analog` / `digital`) and `metadata.flow_direction` (`forward` / `reverse`) per layout (with configurable defaults in Preferences).
   - Send fitted tracks directly to **Track Designer** or save ModuSlot Track JSON files to `~/.moduslot/documents/tracks/`.
   - Export itemized Bills of Materials to **CSV** or **JSON**.
-- **Integrated Help & Localization**: Full `i18n` support (`importer/i18n/en.json`) and built-in `F1` Help Browser documentation (`importer/docs/help/`).
+- **Integrated Help & Localization**: Full `i18n` support (`tracer/i18n/en.json`) and built-in `F1` Help Browser documentation (`tracer/docs/help/`).
 
 ## Requirements
 
@@ -27,37 +27,37 @@ A third-party **ModuSlot** module (Module API `v1.0.0`) that converts overhead s
 
 ## Installation (ModuSlot Plugin)
 
-ModuSlot discovers third-party modules under `~/.moduslot/modules/<module_id>/`. Only the `importer/` subfolder is the distributable plugin package.
+ModuSlot discovers third-party modules under `~/.moduslot/modules/<module_id>/`. Only the `tracer/` subfolder is the distributable plugin package.
 
 ### Option 1 — Clone and Symlink (Recommended for easy updates)
 
 ```bash
-git clone git@github.com:hrabbit/moduslot-importer.git
+git clone https://github.com/hrabbit/moduslot-tracer.git
 mkdir -p ~/.moduslot/modules
-ln -s "$(pwd)/moduslot-importer/importer" ~/.moduslot/modules/importer
+ln -s "$(pwd)/moduslot-tracer/tracer" ~/.moduslot/modules/tracer
 ```
 
-*(Using HTTPS: `git clone https://github.com/hrabbit/moduslot-importer.git`)*
+*(Using SSH: `git clone git@github.com:hrabbit/moduslot-tracer.git`)*
 
 ### Option 2 — Copy Plugin Folder
 
 ```bash
-git clone https://github.com/hrabbit/moduslot-importer.git
+git clone https://github.com/hrabbit/moduslot-tracer.git
 mkdir -p ~/.moduslot/modules
-cp -r moduslot-importer/importer ~/.moduslot/modules/importer
+cp -r moduslot-tracer/tracer ~/.moduslot/modules/tracer
 ```
 
 ### Enable in ModuSlot
 
 1. Restart **ModuSlot**.
 2. ModuSlot's `VenvManager` will automatically install `numpy` and `opencv-python-headless` into `~/.moduslot/venv/` if not already present.
-3. Open **Preferences → Installed Modules** to verify **Track Image Importer** is enabled, then select it from the left navigation sidebar.
+3. Open **Preferences → Installed Modules** to verify **Tracer** is enabled, then select **Tracer** from the left navigation sidebar.
 
 ## Development & Testing
 
 ```bash
-git clone git@github.com:hrabbit/moduslot-importer.git
-cd moduslot-importer
+git clone https://github.com/hrabbit/moduslot-tracer.git
+cd moduslot-tracer
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
@@ -75,7 +75,7 @@ All tests are strictly isolated with `tmp_path` / `monkeypatch` and never read f
 
 ## Documentation
 
-- **User & F1 Help Docs**: [importer/docs/help/overview.md](importer/docs/help/overview.md) and [importer/docs/help/calibration_and_fitting.md](importer/docs/help/calibration_and_fitting.md)
+- **User & F1 Help Docs**: [tracer/docs/help/overview.md](tracer/docs/help/overview.md) and [tracer/docs/help/calibration_and_fitting.md](tracer/docs/help/calibration_and_fitting.md)
 - **Host Framework References**: [docs/ModuSlot_Module_Developer_Handbook.md](docs/ModuSlot_Module_Developer_Handbook.md) (`v1.0.8`) and [docs/ModuSlot_Third_Party_Module_SDK_Scaffold_Guide.md](docs/ModuSlot_Third_Party_Module_SDK_Scaffold_Guide.md)
 
 ## License

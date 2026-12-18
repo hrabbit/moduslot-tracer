@@ -1,10 +1,10 @@
-"""Isolated SQLite storage repository for ``importer.db`` import history."""
+"""Isolated SQLite storage repository for ``tracer.db`` import history."""
 
 from __future__ import annotations
 
 import sqlite3
 
-from importer.models import ImportHistoryRecord
+from tracer.models import ImportHistoryRecord
 
 
 class ImportHistoryRepository:

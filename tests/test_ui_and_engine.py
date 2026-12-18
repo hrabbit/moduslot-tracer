@@ -1,4 +1,4 @@
-"""End-to-end UI, canvas interaction, and async ImporterEngine tests."""
+"""End-to-end UI, canvas interaction, and async TracerEngine tests."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-from importer.canvas import (
+from tests.test_vision import _make_oval_image
+from tracer.canvas import (
     TOOL_BRUSH,
     TOOL_CENTERLINE,
     TOOL_ERASER,
@@ -22,11 +23,10 @@ from importer.canvas import (
     TOOL_POWERBASE,
     TOOL_RULER,
 )
-from importer.engine import ImporterEngine
-from importer.models import PerspectiveQuad, SolveResult
-from importer.module import ImporterSummaryCard
-from importer.view import ImporterView
-from tests.test_vision import _make_oval_image
+from tracer.engine import TracerEngine
+from tracer.models import PerspectiveQuad, SolveResult
+from tracer.module import TracerSummaryCard
+from tracer.view import TracerView
 
 
 def _send_mouse(widget, event_type, pos: QPointF, button=Qt.MouseButton.LeftButton) -> None:
@@ -57,10 +57,10 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
     cv2.imwrite(str(img_path), _make_oval_image(thickness=24))
 
     db_manager = DatabaseManager()
-    migrations_dir = Path(__file__).resolve().parents[1] / "importer" / "migrations"
+    migrations_dir = Path(__file__).resolve().parents[1] / "tracer" / "migrations"
     scripts = [p.read_text(encoding="utf-8") for p in sorted(migrations_dir.glob("*.sql"))]
-    db_manager.run_migrations("importer", scripts)
-    conn = db_manager.get_connection("importer")
+    db_manager.run_migrations("tracer", scripts)
+    conn = db_manager.get_connection("tracer")
 
     bus = EventBus()
     handoffs: list[tuple[str, dict[str, object]]] = []
@@ -68,9 +68,9 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
     bus.module_switch_requested.connect(lambda mid, payload: handoffs.append((mid, payload)))
     bus.toast_requested.connect(lambda t, m, lvl: toasts.append((t, m, lvl)))
 
-    engine = ImporterEngine()
+    engine = TracerEngine()
     engine.initialize(db_conn=conn, event_bus=bus)
-    view = ImporterView(engine=engine, event_bus=bus)
+    view = TracerView(engine=engine, event_bus=bus)
     view.resize(640, 480)
     qtbot.addWidget(view)
 
@@ -145,7 +145,7 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
         view.dock.opacity_slider.setValue(60)
         view.dock.btn_clear_quad.click()
         view.dock.btn_clear_mask.click()
-        assert view.importer_engine is engine
+        assert view.tracer_engine is engine
 
         # Failed solve display path
         failed_res = SolveResult(
@@ -358,10 +358,10 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
         # Dashboard summary card click emits active_module_changed
         switched: list[str] = []
         bus.active_module_changed.connect(switched.append)
-        card = ImporterSummaryCard(import_count=1, event_bus=bus)
+        card = TracerSummaryCard(import_count=1, event_bus=bus)
         qtbot.addWidget(card)
-        card.findChild(type(view.dock.btn_extract), "btn_open_importer").click()
-        assert switched == ["importer"]
+        card.findChild(type(view.dock.btn_extract), "btn_open_tracer").click()
+        assert switched == ["tracer"]
     finally:
         engine.teardown()
         db_manager.close_all()
@@ -369,8 +369,8 @@ def test_engine_and_view_end_to_end(qtbot, tmp_path: Path, monkeypatch) -> None:
 
 
 def test_engine_memory_array_and_error_guards(tmp_path: Path) -> None:
-    """ImporterEngine handles in-memory arrays and raises clean errors when unready."""
-    eng = ImporterEngine()
+    """TracerEngine handles in-memory arrays and raises clean errors when unready."""
+    eng = TracerEngine()
     with pytest.raises(RuntimeError, match="No image loaded"):
         eng.extract_sync()
     with pytest.raises(RuntimeError, match="Extract a track centerline"):

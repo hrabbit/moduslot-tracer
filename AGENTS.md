@@ -1,4 +1,4 @@
-# Importer (`importer`) — Agent Directives
+# Tracer (`tracer`) — Agent Directives
 
 ## 1. Required Reading
 Before modifying any code, read both bundled reference documents in `docs/`:
@@ -9,8 +9,8 @@ Before modifying any code, read both bundled reference documents in `docs/`:
 - Stay strictly inside this standalone plugin repository; never edit installed `moduslot`
   packages in `site-packages`.
 - Place module-specific specifications, user manuals, and Help Browser topics in
-  `importer/docs/` (via `docs/help.json` or `BaseModule.get_help_topics()`).
-- Target **ModuSlot Module API `v1.0.0`** (`api_version = "1.0.0"` in `importer/module.json`).
+  `tracer/docs/` (via `docs/help.json` or `BaseModule.get_help_topics()`).
+- Target **ModuSlot Module API `v1.0.0`** (`api_version = "1.0.0"` in `tracer/module.json`).
 - Keep `BaseEngine` strictly decoupled from PySide6 widgets; all UI belongs in `BaseView`
   and Qt widgets on the main thread.
 - Return a fresh `QWidget` instance on every `get_preferences_widget()` call
@@ -43,8 +43,8 @@ Before modifying any code, read both bundled reference documents in `docs/`:
 - **Theming & Preferences**: Use ModuSlot QSS CSS variables (`var(--bg-surface)`,
   `var(--text-primary)`, etc.) rather than hardcoded hex colors, and return a
   **fresh** `QWidget` on every `get_preferences_widget()` call.
-- **Dock Tooltips & F1 Help**: Every interactive widget in `ImporterDock` must define
-  an i18n-backed tooltip (`importer.tooltip.*`), and `importer/docs/help/*.md` must be
+- **Dock Tooltips & F1 Help**: Every interactive widget in `TracerDock` must define
+  an i18n-backed tooltip (`tracer.tooltip.*`), and `tracer/docs/help/*.md` must be
   kept in sync with toolbar/dock controls.
 - **Qt / Shiboken & Threading Safety**:
   - After `QGraphicsScene.clear()`, reset all cached `QGraphicsItem` references to `None`
@@ -59,6 +59,7 @@ Before modifying any code, read both bundled reference documents in `docs/`:
   - `ruff check .`
   - `ruff format --check .`
   - `QT_QPA_PLATFORM=offscreen pytest` (`>= 90%` coverage)
+- Tag commits locally with SemVer tags (`vX.Y.Z`) and push tags to the remote repository.
 
 ## 5. Session Resumption Convenience
 - At the start of a new conversation in this repository, write the active Antigravity

@@ -1,4 +1,4 @@
-"""Contract tests for the importer ModuSlot module."""
+"""Contract tests for the tracer ModuSlot module."""
 
 from __future__ import annotations
 
@@ -25,20 +25,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-_I18N_KEY_RE = re.compile(r"""["'](importer\.[a-z0-9_.]+)["']""")
+_I18N_KEY_RE = re.compile(r"""["'](tracer\.[a-z0-9_.]+)["']""")
 
 
 def _load_manifest() -> dict[str, object]:
-    manifest_path = Path(__file__).resolve().parents[1] / "importer" / "module.json"
+    manifest_path = Path(__file__).resolve().parents[1] / "tracer" / "module.json"
     return json.loads(manifest_path.read_text(encoding="utf-8"))
 
 
 def test_manifest_and_entry_point_valid() -> None:
     """module.json parses cleanly, declares hard dependencies, and resolves to BaseModule."""
     data = _load_manifest()
-    assert data["id"] == "importer"
+    assert data["id"] == "tracer"
     assert data["api_version"] == "1.0.0"
-    assert data["entry_point"] == "importer.module:ImporterModule"
+    assert data["entry_point"] == "tracer.module:TracerModule"
     deps = data["dependencies"]
     assert isinstance(deps, dict)
     assert "parts_manager" in deps
@@ -68,8 +68,8 @@ def test_manifest_sidebar_icon_valid(qtbot) -> None:
 
 
 def test_i18n_en_json_covers_all_referenced_keys() -> None:
-    """importer/i18n/en.json parses cleanly and defines every importer.* key used in code."""
-    pkg_dir = Path(__file__).resolve().parents[1] / "importer"
+    """tracer/i18n/en.json parses cleanly and defines every tracer.* key used in code."""
+    pkg_dir = Path(__file__).resolve().parents[1] / "tracer"
     en_path = pkg_dir / "i18n" / "en.json"
     catalog = json.loads(en_path.read_text(encoding="utf-8"))
     assert isinstance(catalog, dict)
@@ -80,12 +80,12 @@ def test_i18n_en_json_covers_all_referenced_keys() -> None:
         text = py_file.read_text(encoding="utf-8")
         for match in _I18N_KEY_RE.findall(text):
             # Ignore module entry-point / python import paths
-            if match in {"importer.module"}:
+            if match in {"tracer.module"}:
                 continue
             referenced.add(match)
 
     missing = sorted(referenced - set(catalog.keys()))
-    assert missing == [], f"Missing i18n keys in importer/i18n/en.json: {missing}"
+    assert missing == [], f"Missing i18n keys in tracer/i18n/en.json: {missing}"
 
 
 def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
@@ -112,25 +112,25 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
         dependencies=deps_map,
     )
 
-    from importer.module import ImporterModule
+    from tracer.module import TracerModule
 
     db_manager = DatabaseManager()
     event_bus = EventBus()
     cfg = ConfigManager(config_path=runtime_root / "config.json")
-    mod = ImporterModule(metadata)
+    mod = TracerModule(metadata)
     try:
         mod.initialize(event_bus=event_bus, db_manager=db_manager)
 
-        assert mod.get_id() == "importer"
+        assert mod.get_id() == "tracer"
         assert mod.get_engine() is not None
         assert mod.get_view() is not None
 
-        conn = db_manager.get_connection("importer")
+        conn = db_manager.get_connection("tracer")
         tables = {
             row[0]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table';").fetchall()
         }
-        assert "importer_records" in tables
+        assert "tracer_records" in tables
         assert "import_history" in tables
 
         dock_title, dock_widget = mod.get_dock_panel()
@@ -175,9 +175,9 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
         assert prefs_a is not prefs_b
         assert callable(getattr(prefs_a, "save_settings", None))
         prefs_a.save_settings()
-        assert cfg.get("importer", "default_max_gap_mm") is not None
-        assert cfg.get("importer", "default_track_mode") == "analog"
-        assert cfg.get("importer", "default_flow_direction") == "forward"
+        assert cfg.get("tracer", "default_max_gap_mm") is not None
+        assert cfg.get("tracer", "default_track_mode") == "analog"
+        assert cfg.get("tracer", "default_flow_direction") == "forward"
 
         card = mod.get_dashboard_widget()
         assert isinstance(card, QWidget)

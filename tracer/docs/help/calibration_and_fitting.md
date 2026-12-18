@@ -1,6 +1,6 @@
 # Properties Panel, Calibration & Part Fitting Guide
 
-The right-hand **Track Image Importer** dock is organized into three tabs matching your workflow. Hover over any control in the panel to see a quick tooltip summary.
+The right-hand **Tracer** dock is organized into three tabs matching your workflow. Hover over any control in the panel to see a quick tooltip summary.
 
 ---
 
@@ -73,9 +73,9 @@ The right-hand **Track Image Importer** dock is organized into three tabs matchi
 
 ---
 
-## Preferences (`Edit -> Preferences -> Track Image Importer`)
+## Preferences (`Edit -> Preferences -> Tracer`)
 
-Configure default values persisted under `importer` in `config.json`:
+Configure default values persisted under `tracer` in `config.json`:
 - **Default Segmentation Mode**
 - **Closure Gap Tolerance (`mm`)**
 - **Solver Beam Width**

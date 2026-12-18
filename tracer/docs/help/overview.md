@@ -1,6 +1,6 @@
-# Track Image Importer — Overview & Toolbar Reference
+# Tracer — Overview & Toolbar Reference
 
-The **Track Image Importer** (`importer`) converts overhead slot car track images—both downloaded top-down track diagrams and real overhead photographs—into discrete, port-mated ModuSlot catalog parts ready for **Track Designer**.
+The **Tracer** (`tracer`) converts overhead slot car track images—both downloaded top-down track diagrams and real overhead photographs—into discrete, port-mated ModuSlot catalog parts ready for **Track Designer**.
 
 ---
 

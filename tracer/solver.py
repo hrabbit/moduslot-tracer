@@ -12,13 +12,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from importer.catalog_adapter import (
+from tracer.catalog_adapter import (
     compute_mated_transform,
     transform_local_normal,
     transform_local_point,
     transform_polygon,
 )
-from importer.models import (
+from tracer.models import (
     DEFAULT_BEAM_WIDTH,
     DEFAULT_MAX_ANGLE_DEG,
     DEFAULT_MAX_GAP_MM,

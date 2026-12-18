@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from importer.models import ExtractedTrack, PerspectiveQuad, SolveResult
+from tracer.models import ExtractedTrack, PerspectiveQuad, SolveResult
 
 TOOL_PAN = "pan"
 TOOL_PERSPECTIVE = "perspective"
@@ -99,7 +99,7 @@ def _local_turn_radius_mm(
     return (a * b * c) / (2.0 * area2)
 
 
-class ImporterCanvas(QGraphicsView):
+class TracerCanvas(QGraphicsView):
     """Layered interactive canvas rendering overhead image, mask, centerline, and fitted parts."""
 
     perspective_quad_changed = Signal(object)
@@ -116,7 +116,7 @@ class ImporterCanvas(QGraphicsView):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setObjectName("ImporterCanvas")
+        self.setObjectName("TracerCanvas")
         self._scene = QGraphicsScene(self)
         self.setScene(self._scene)
         self.setRenderHints(

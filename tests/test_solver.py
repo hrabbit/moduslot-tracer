@@ -6,14 +6,14 @@ import math
 
 import pytest
 
-from importer.catalog_adapter import (
+from tracer.catalog_adapter import (
     CatalogAdapter,
     compute_mated_transform,
     transform_local_normal,
     transform_local_point,
 )
-from importer.models import CrossingPoint
-from importer.solver import assign_bridge_elevations, fit_track_parts
+from tracer.models import CrossingPoint
+from tracer.solver import assign_bridge_elevations, fit_track_parts
 
 
 def _oval_centerline_mm(

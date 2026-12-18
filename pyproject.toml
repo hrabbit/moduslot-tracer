@@ -1,7 +1,8 @@
 [project]
-name = "moduslot-importer"
+name = "moduslot-tracer"
 version = "0.1.0"
-description = "Importer third-party ModuSlot module."
+description = "Tracer third-party ModuSlot module."
+license = {text = "GPL-3.0-or-later"}
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26.0", "opencv-python-headless>=4.9.0"]
 
@@ -16,8 +17,8 @@ target-version = "py311"
 select = ["E", "F", "I", "W"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["importer"]
+known-first-party = ["tracer"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=importer --cov-report=term-missing --cov-fail-under=90"
+addopts = "--cov=tracer --cov-report=term-missing --cov-fail-under=90"

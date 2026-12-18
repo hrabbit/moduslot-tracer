@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from importer.models import CatalogPart
+from tracer.models import CatalogPart
 
 _DEFAULT_ROADBED_WIDTHS: dict[str, float] = {
     "scalextric_sport_132": 156.0,

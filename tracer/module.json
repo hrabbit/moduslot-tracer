@@ -1,12 +1,13 @@
 {
-  "id": "importer",
-  "name": "Track Image Importer",
+  "id": "tracer",
+  "name": "Tracer",
   "version": "0.1.0",
   "api_version": "1.0.0",
   "description": "Convert overhead slot car track images and diagrams into ModuSlot catalog parts.",
   "author": "Third-Party Developer",
+  "url": "https://github.com/hrabbit/moduslot-tracer",
   "icon": "file_open",
-  "entry_point": "importer.module:ImporterModule",
+  "entry_point": "tracer.module:TracerModule",
   "has_view": true,
   "dependencies": {
     "parts_manager": "^1.0.0",

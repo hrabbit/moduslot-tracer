@@ -1,4 +1,4 @@
-"""ModuSlot module entry point for the Track Image Importer (``importer``)."""
+"""ModuSlot module entry point for the Tracer (``tracer``)."""
 
 from __future__ import annotations
 
@@ -18,15 +18,15 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
-from importer.engine import ImporterEngine
-from importer.preferences import DEFAULT_IMPORTER_CONFIG, ImporterPreferencesWidget
-from importer.view import ImporterView
+from tracer.engine import TracerEngine
+from tracer.preferences import DEFAULT_TRACER_CONFIG, TracerPreferencesWidget
+from tracer.view import TracerView
 
 _I18N_DIR = Path(__file__).resolve().parent / "i18n"
 
 
-class ImporterSummaryCard(QWidget):
-    """Dashboard quick-launch summary card contributed by the Importer module."""
+class TracerSummaryCard(QWidget):
+    """Dashboard quick-launch summary card contributed by the Tracer module."""
 
     def __init__(
         self,
@@ -35,7 +35,7 @@ class ImporterSummaryCard(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setObjectName("ImporterSummaryCard")
+        self.setObjectName("TracerSummaryCard")
         self._event_bus = event_bus if event_bus is not None else get_event_bus()
         i18n = get_i18n()
 
@@ -43,13 +43,11 @@ class ImporterSummaryCard(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
-        title = QLabel(i18n.t("importer.card.title", default="Track Image Importer"), self)
+        title = QLabel(i18n.t("tracer.card.title", default="Tracer"), self)
         title.setProperty("role", "card_title")
         layout.addWidget(title)
 
-        sub_key = (
-            "importer.card.subtitle_one" if import_count == 1 else "importer.card.subtitle_many"
-        )
+        sub_key = "tracer.card.subtitle_one" if import_count == 1 else "tracer.card.subtitle_many"
         sub_default = (
             "{count} import completed" if import_count == 1 else "{count} imports completed"
         )
@@ -59,17 +57,17 @@ class ImporterSummaryCard(QWidget):
         layout.addStretch(1)
 
         btn = QPushButton(
-            i18n.t("importer.card.open_button", default="Import Track Image"),
+            i18n.t("tracer.card.open_button", default="Import Track Image"),
             self,
         )
-        btn.setObjectName("btn_open_importer")
+        btn.setObjectName("btn_open_tracer")
         btn.setProperty("role", "quick_launch")
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.clicked.connect(lambda: self._event_bus.active_module_changed.emit("importer"))
+        btn.clicked.connect(lambda: self._event_bus.active_module_changed.emit("tracer"))
         layout.addWidget(btn)
 
 
-class ImporterModule(BaseModule):
+class TracerModule(BaseModule):
     """Loadable ModuSlot microkernel module for overhead track image importing."""
 
     def __init__(self, metadata: ModuleMetadata) -> None:
@@ -80,12 +78,12 @@ class ImporterModule(BaseModule):
         return self.metadata.id
 
     def create_engine(self) -> BaseEngine:
-        """Create the decoupled background ``ImporterEngine``."""
-        return ImporterEngine()
+        """Create the decoupled background ``TracerEngine``."""
+        return TracerEngine()
 
     def create_view(self, engine: BaseEngine) -> BaseView | None:
-        """Create the main ``ImporterView`` workspace canvas."""
-        return ImporterView(engine=engine, event_bus=self._event_bus)
+        """Create the main ``TracerView`` workspace canvas."""
+        return TracerView(engine=engine, event_bus=self._event_bus)
 
     def get_engine(self) -> BaseEngine | None:
         """Return the active engine instance."""
@@ -134,9 +132,9 @@ class ImporterModule(BaseModule):
             if pm is not None:
                 resolved_parts = pm.get_engine()
 
-        if isinstance(self._engine, ImporterEngine) and resolved_parts is not None:
+        if isinstance(self._engine, TracerEngine) and resolved_parts is not None:
             self._engine.set_parts_engine(resolved_parts)
-        if isinstance(self._view, ImporterView):
+        if isinstance(self._view, TracerView):
             self._view.refresh_catalog_selectors()
 
     def deactivate(self) -> None:
@@ -145,27 +143,27 @@ class ImporterModule(BaseModule):
 
     def teardown(self) -> None:
         """Halt background execution and release widget references."""
-        if isinstance(self._engine, ImporterEngine):
+        if isinstance(self._engine, TracerEngine):
             with contextlib.suppress(RuntimeError):
                 self._engine.wait_for_worker(2000)
         super().teardown()
 
     def get_dock_panel(self) -> tuple[str, QWidget | None]:
         """Return ``(title, widget)`` for the shell's right properties dock."""
-        if isinstance(self._view, ImporterView) and shiboken6.isValid(self._view.dock):
-            title = get_i18n().t("importer.dock_title", default="Track Image Importer")
+        if isinstance(self._view, TracerView) and shiboken6.isValid(self._view.dock):
+            title = get_i18n().t("tracer.dock_title", default="Tracer")
             return (title, self._view.dock)
         return ("", None)
 
     def get_toolbar_actions(self) -> list[QAction | QWidget]:
         """Return contextual actions for the shell's top button bar."""
-        if isinstance(self._view, ImporterView) and shiboken6.isValid(self._view):
+        if isinstance(self._view, TracerView) and shiboken6.isValid(self._view):
             return list(self._view.get_toolbar_actions())
         return []
 
     def get_menu_actions(self) -> dict[str, list[QAction]]:
         """Return contextual ``File`` and ``Tools`` menu actions."""
-        if isinstance(self._view, ImporterView) and shiboken6.isValid(self._view):
+        if isinstance(self._view, TracerView) and shiboken6.isValid(self._view):
             return self._view.get_menu_actions()
         return {}
 
@@ -175,18 +173,18 @@ class ImporterModule(BaseModule):
         config_manager: ConfigManager | None = None,
     ) -> QWidget:
         """Return a fresh preferences widget instance on every call."""
-        return ImporterPreferencesWidget(config_manager=config_manager, parent=parent)
+        return TracerPreferencesWidget(config_manager=config_manager, parent=parent)
 
     def get_default_config(self) -> dict[str, Any]:
-        """Return default configuration values under ``importer``."""
-        return dict(DEFAULT_IMPORTER_CONFIG)
+        """Return default configuration values under ``tracer``."""
+        return dict(DEFAULT_TRACER_CONFIG)
 
     def get_dashboard_widget(self) -> QWidget | None:
         """Return a Dashboard summary card showing completed import count."""
         count = 0
-        if isinstance(self._engine, ImporterEngine):
+        if isinstance(self._engine, TracerEngine):
             count = self._engine.history.count_imports()
-        return ImporterSummaryCard(import_count=count, event_bus=self._event_bus)
+        return TracerSummaryCard(import_count=count, event_bus=self._event_bus)
 
     def get_status_bar_widgets(self) -> list[QWidget]:
         """Return optional status bar widgets."""

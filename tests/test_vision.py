@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 import pytest
 
-from importer.models import (
+from tracer.models import (
     CAL_MODE_RULER,
     SEG_MODE_ADAPTIVE,
     SEG_MODE_AUTO_BG,
@@ -20,7 +20,7 @@ from importer.models import (
     PerspectiveQuad,
     SegmentationConfig,
 )
-from importer.vision import (
+from tracer.vision import (
     apply_perspective_warp,
     compute_mm_per_px,
     extract_track_from_image,

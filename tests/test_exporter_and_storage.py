@@ -7,17 +7,17 @@ import json
 import sqlite3
 from pathlib import Path
 
-from importer.catalog_adapter import CatalogAdapter
-from importer.exporter import (
+from tests.test_solver import _oval_centerline_mm
+from tracer.catalog_adapter import CatalogAdapter
+from tracer.exporter import (
     build_handoff_payload,
     build_track_document,
     export_bom_csv,
     export_bom_json,
     save_track_json,
 )
-from importer.solver import fit_track_parts
-from importer.storage import ImportHistoryRepository
-from tests.test_solver import _oval_centerline_mm
+from tracer.solver import fit_track_parts
+from tracer.storage import ImportHistoryRepository
 
 
 def _sample_result():
@@ -51,7 +51,7 @@ def test_track_json_and_handoff_payload(tmp_path: Path) -> None:
     assert len(doc["bom"]) == len(result.bom)
     assert doc["metrics"]["is_closed"] is True
 
-    seed_path = tmp_path / "tracks" / "importer_handoff.json"
+    seed_path = tmp_path / "tracks" / "tracer_handoff.json"
     payload = build_handoff_payload(
         result,
         name="Test Oval",
@@ -59,7 +59,7 @@ def test_track_json_and_handoff_payload(tmp_path: Path) -> None:
         track_mode="digital",
         flow_direction="reverse",
     )
-    assert payload["source_module"] == "importer"
+    assert payload["source_module"] == "tracer"
     assert Path(payload["track_path"]).is_file()
     assert payload["track_set"]["metadata"]["track_mode"] == "digital"
     assert payload["track_set"]["metadata"]["flow_direction"] == "reverse"
@@ -71,7 +71,7 @@ def test_track_json_and_handoff_payload(tmp_path: Path) -> None:
         track_mode="invalid",
         flow_direction="invalid",
     )
-    assert raw_doc["metadata"]["source_module"] == "importer"
+    assert raw_doc["metadata"]["source_module"] == "tracer"
     assert raw_doc["metadata"]["track_mode"] == "analog"
     assert raw_doc["metadata"]["flow_direction"] == "forward"
 
@@ -100,10 +100,10 @@ def test_bom_csv_and_json_export(tmp_path: Path) -> None:
 
 def test_import_history_repository(tmp_path: Path) -> None:
     """ImportHistoryRepository records, counts, and lists imports in isolated SQLite DB."""
-    db_path = tmp_path / "importer.db"
+    db_path = tmp_path / "tracer.db"
     conn = sqlite3.connect(db_path)
     migration = (
-        Path(__file__).resolve().parents[1] / "importer" / "migrations" / "002_import_history.sql"
+        Path(__file__).resolve().parents[1] / "tracer" / "migrations" / "002_import_history.sql"
     ).read_text(encoding="utf-8")
     conn.executescript(migration)
 

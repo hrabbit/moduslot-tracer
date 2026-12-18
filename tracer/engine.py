@@ -1,4 +1,4 @@
-"""Decoupled background engine for the Track Image Importer module (zero PySide6 widgets)."""
+"""Decoupled background engine for the Tracer module (zero PySide6 widgets)."""
 
 from __future__ import annotations
 
@@ -13,14 +13,14 @@ from moduslot.modules.base import BaseEngine
 from moduslot.services.event_bus import EventBus
 from PySide6.QtCore import QObject, QThread, Signal
 
-from importer.catalog_adapter import CatalogAdapter
-from importer.exporter import (
+from tracer.catalog_adapter import CatalogAdapter
+from tracer.exporter import (
     build_handoff_payload,
     export_bom_csv,
     export_bom_json,
     save_track_json,
 )
-from importer.models import (
+from tracer.models import (
     ALL_FLOW_DIRECTIONS,
     ALL_TRACK_MODES,
     DEFAULT_BEAM_WIDTH,
@@ -34,9 +34,9 @@ from importer.models import (
     SegmentationConfig,
     SolveResult,
 )
-from importer.solver import fit_track_parts
-from importer.storage import ImportHistoryRepository
-from importer.vision import extract_track_from_image, load_image_bgr
+from tracer.solver import fit_track_parts
+from tracer.storage import ImportHistoryRepository
+from tracer.vision import extract_track_from_image, load_image_bgr
 
 
 class _ImportWorker(QThread):
@@ -79,7 +79,7 @@ class _ImportWorker(QThread):
             self.solve_done.emit(result)
 
 
-class ImporterEngine(BaseEngine):
+class TracerEngine(BaseEngine):
     """Background computational engine for image calibration, extraction, and part fitting."""
 
     image_loaded = Signal(str, int, int)
@@ -550,7 +550,7 @@ class ImporterEngine(BaseEngine):
         """Run image extraction on a background ``QThread``."""
         if self._raw_bgr is None:
             self.error_occurred.emit(
-                get_i18n().t("importer.error.no_image", default="Load a track image first.")
+                get_i18n().t("tracer.error.no_image", default="Load a track image first.")
             )
             return
         self.wait_for_worker(1000)
@@ -586,7 +586,7 @@ class ImporterEngine(BaseEngine):
         if self._extracted is None or not self._extracted.centerline_mm:
             self.error_occurred.emit(
                 get_i18n().t(
-                    "importer.error.no_centerline",
+                    "tracer.error.no_centerline",
                     default="Extract a track centerline before fitting parts.",
                 )
             )
