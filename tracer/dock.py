@@ -1,12 +1,14 @@
-"""Single right-hand tabbed properties dock for the Tracer module."""
+"""Independent dockable panel widgets for the Tracer module."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
 
+import shiboken6
 from moduslot.core.i18n import get_i18n
-from PySide6.QtCore import Qt, Signal
+from moduslot.modules.base import DockPanelSpec
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -20,7 +22,6 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -53,8 +54,8 @@ _SEG_LABELS: tuple[tuple[str, str, str], ...] = (
 )
 
 
-class TracerDock(QWidget):
-    """Tabbed right-hand dock panel (never wrapped in a ``QDockWidget``)."""
+class TracerDock(QObject):
+    """Coordinator for Tracer's independent dockable panels (never wrapped in ``QDockWidget``)."""
 
     brand_changed = Signal(str)
     system_changed = Signal(str)
@@ -79,29 +80,67 @@ class TracerDock(QWidget):
     export_bom_csv_requested = Signal()
     export_bom_json_requested = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("TracerDock")
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(6, 6, 6, 6)
-        root.setSpacing(6)
+        self.calibrate_panel = self._build_calibrate_panel()
+        self.fit_panel = self._build_fit_panel()
+        self.bom_panel = self._build_bom_panel()
 
-        self.tabs = QTabWidget(self)
-        root.addWidget(self.tabs)
-
-        self._build_calibrate_tab()
-        self._build_fit_tab()
-        self._build_bom_tab()
-
-    # ------------------------------------------------------------------
-    # Tab 1: Image & Calibrate
-    # ------------------------------------------------------------------
-
-    def _build_calibrate_tab(self) -> None:
+    def get_dock_panels(self) -> list[DockPanelSpec]:
+        """Return independent ``DockPanelSpec`` entries for ModuSlot's multi-dock shell."""
         i18n = get_i18n()
-        tab = QWidget(self)
+        specs: list[DockPanelSpec] = []
+        if shiboken6.isValid(self.calibrate_panel):
+            specs.append(
+                DockPanelSpec(
+                    panel_id="calibrate",
+                    title=i18n.t("tracer.tab.calibrate", default="1. Calibrate"),
+                    widget=self.calibrate_panel,
+                    area=Qt.DockWidgetArea.RightDockWidgetArea,
+                )
+            )
+        if shiboken6.isValid(self.fit_panel):
+            specs.append(
+                DockPanelSpec(
+                    panel_id="fit_export",
+                    title=i18n.t("tracer.tab.fit", default="2. Fit & Export"),
+                    widget=self.fit_panel,
+                    area=Qt.DockWidgetArea.RightDockWidgetArea,
+                    tabify_with="calibrate",
+                )
+            )
+        if shiboken6.isValid(self.bom_panel):
+            specs.append(
+                DockPanelSpec(
+                    panel_id="bom",
+                    title=i18n.t("tracer.tab.bom", default="3. BOM"),
+                    widget=self.bom_panel,
+                    area=Qt.DockWidgetArea.RightDockWidgetArea,
+                    tabify_with="calibrate",
+                )
+            )
+        return specs
+
+    def focus_fit_panel(self) -> None:
+        """Raise the Fit & Export dock panel when mounted inside a tabified ``QDockWidget``."""
+        if not shiboken6.isValid(self.fit_panel):
+            return
+        parent = self.fit_panel.parentWidget()
+        if parent is not None and shiboken6.isValid(parent):
+            parent.raise_()
+
+    # ------------------------------------------------------------------
+    # Panel 1: Image & Calibrate
+    # ------------------------------------------------------------------
+
+    def _build_calibrate_panel(self) -> QWidget:
+        i18n = get_i18n()
+        tab = QWidget()
+        tab.setObjectName("TracerCalibratePanel")
         layout = QVBoxLayout(tab)
+        layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(8)
 
         form = QFormLayout()
@@ -451,16 +490,18 @@ class TracerDock(QWidget):
         layout.addWidget(self.chk_auto_fit)
 
         layout.addStretch(1)
-        self.tabs.addTab(tab, i18n.t("tracer.tab.calibrate", default="1. Calibrate"))
+        return tab
 
     # ------------------------------------------------------------------
-    # Tab 2: Fit & Export
+    # Panel 2: Fit & Export
     # ------------------------------------------------------------------
 
-    def _build_fit_tab(self) -> None:
+    def _build_fit_panel(self) -> QWidget:
         i18n = get_i18n()
-        tab = QWidget(self)
+        tab = QWidget()
+        tab.setObjectName("TracerFitPanel")
         layout = QVBoxLayout(tab)
+        layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(8)
 
         form = QFormLayout()
@@ -632,16 +673,18 @@ class TracerDock(QWidget):
         layout.addWidget(self.btn_save_track)
 
         layout.addStretch(1)
-        self.tabs.addTab(tab, i18n.t("tracer.tab.fit", default="2. Fit & Export"))
+        return tab
 
     # ------------------------------------------------------------------
-    # Tab 3: Bill of Materials
+    # Panel 3: Bill of Materials
     # ------------------------------------------------------------------
 
-    def _build_bom_tab(self) -> None:
+    def _build_bom_panel(self) -> QWidget:
         i18n = get_i18n()
-        tab = QWidget(self)
+        tab = QWidget()
+        tab.setObjectName("TracerBomPanel")
         layout = QVBoxLayout(tab)
+        layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(8)
 
         self.bom_table = QTableWidget(0, 4, tab)
@@ -694,8 +737,7 @@ class TracerDock(QWidget):
         btn_row.addWidget(self.btn_export_csv)
         btn_row.addWidget(self.btn_export_json)
         layout.addLayout(btn_row)
-
-        self.tabs.addTab(tab, i18n.t("tracer.tab.bom", default="3. BOM"))
+        return tab
 
     # ------------------------------------------------------------------
     # Populate & Update API

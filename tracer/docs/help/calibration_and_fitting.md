@@ -1,6 +1,6 @@
 # Properties Panel, Calibration & Part Fitting Guide
 
-The right-hand **Tracer** dock is organized into three tabs matching your workflow. Hover over any control in the panel to see a quick tooltip summary.
+The **Tracer** workspace provides three independent dockable panels (**1. Calibrate**, **2. Fit & Export**, and **3. BOM**) that default to tabbed right-hand panels and can be split, stacked, or floated freely (restore the default arrangement via **View → Reset Panel Layout**). Hover over any control in a panel to see a quick tooltip summary.
 
 ---
 

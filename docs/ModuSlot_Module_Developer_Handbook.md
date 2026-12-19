@@ -252,7 +252,7 @@ Implement a `save_settings(self) -> None` method on your returned preferences wi
 
 ### 4.4 Dynamic Menu Additions (`get_menu_actions`)
 
-The host `QMenuBar` provides static top-level menus: `File`, `Edit`, `View`, `Tools`, and `Help`. Active modules inject contextual actions into these menus via:
+The host `QMenuBar` provides static top-level menus: `File`, `Edit`, `View`, `Tools`, `Modules`, and `Help`. The `Modules` menu automatically lists every enabled visual (`has_view: true`) module for quick switching (even if the user hides links in the left sidebar via right-click). Active modules inject contextual actions into these menus via:
 
 ```python
 def get_menu_actions(self) -> dict[str, list[QAction]]:

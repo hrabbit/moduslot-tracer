@@ -9,7 +9,7 @@ from pathlib import Path
 
 from moduslot.core import paths
 from moduslot.core.config import ConfigManager
-from moduslot.modules.base import BaseModule, ModuleMetadata
+from moduslot.modules.base import BaseModule, DockPanelSpec, ModuleMetadata
 from moduslot.services.db import DatabaseManager
 from moduslot.services.event_bus import EventBus
 from moduslot.ui.icons import get_icon_manager
@@ -17,6 +17,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDockWidget,
     QDoubleSpinBox,
     QPushButton,
     QSlider,
@@ -133,11 +134,24 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
         assert "tracer_records" in tables
         assert "import_history" in tables
 
-        dock_title, dock_widget = mod.get_dock_panel()
-        assert isinstance(dock_title, str) and dock_title
-        assert isinstance(dock_widget, QWidget)
+        assert not hasattr(mod, "get_dock_panel")
+        dock_panels = mod.get_dock_panels()
+        assert isinstance(dock_panels, list)
+        assert len(dock_panels) == 3
+        panel_ids = [spec.panel_id for spec in dock_panels]
+        assert panel_ids == ["calibrate", "fit_export", "bom"]
+        assert len(set(panel_ids)) == len(panel_ids)
+        for spec in dock_panels:
+            assert isinstance(spec, DockPanelSpec)
+            assert isinstance(spec.panel_id, str) and spec.panel_id
+            assert isinstance(spec.title, str) and spec.title
+            assert isinstance(spec.widget, QWidget)
+            assert not isinstance(spec.widget, QDockWidget)
+        assert dock_panels[0].tabify_with is None
+        assert dock_panels[1].tabify_with == "calibrate"
+        assert dock_panels[2].tabify_with == "calibrate"
 
-        # Every interactive control in the properties dock must have hover-over tooltip help
+        # Every interactive control across all dock panels must have hover-over tooltip help
         interactive_types = (
             QComboBox,
             QSlider,
@@ -148,7 +162,10 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
             QTableWidget,
         )
         interactive_controls = [
-            ctrl for cls in interactive_types for ctrl in dock_widget.findChildren(cls)
+            ctrl
+            for spec in dock_panels
+            for cls in interactive_types
+            for ctrl in spec.widget.findChildren(cls)
         ]
         assert len(interactive_controls) >= 20
         for ctrl in interactive_controls:
@@ -193,7 +210,7 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
         mod.deactivate()
         assert mod.get_engine() is None
         assert mod.get_view() is None
-        assert mod.get_dock_panel() == ("", None)
+        assert mod.get_dock_panels() == []
     finally:
         db_manager.close_all()
         paths.set_runtime_root(None)

@@ -10,7 +10,7 @@ from typing import Any
 import shiboken6
 from moduslot.core.config import ConfigManager
 from moduslot.core.i18n import get_i18n
-from moduslot.modules.base import BaseEngine, BaseModule, BaseView, ModuleMetadata
+from moduslot.modules.base import BaseEngine, BaseModule, BaseView, DockPanelSpec, ModuleMetadata
 from moduslot.modules.loader import get_module_manager
 from moduslot.services.db import DatabaseManager
 from moduslot.services.event_bus import EventBus, get_event_bus
@@ -148,12 +148,11 @@ class TracerModule(BaseModule):
                 self._engine.wait_for_worker(2000)
         super().teardown()
 
-    def get_dock_panel(self) -> tuple[str, QWidget | None]:
-        """Return ``(title, widget)`` for the shell's right properties dock."""
-        if isinstance(self._view, TracerView) and shiboken6.isValid(self._view.dock):
-            title = get_i18n().t("tracer.dock_title", default="Tracer")
-            return (title, self._view.dock)
-        return ("", None)
+    def get_dock_panels(self) -> list[DockPanelSpec]:
+        """Return independent dockable panels for the shell's multi-dock workspace."""
+        if isinstance(self._view, TracerView) and shiboken6.isValid(self._view):
+            return self._view.dock.get_dock_panels()
+        return []
 
     def get_toolbar_actions(self) -> list[QAction | QWidget]:
         """Return contextual actions for the shell's top button bar."""

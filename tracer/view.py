@@ -49,7 +49,7 @@ class TracerView(BaseView):
         self.canvas = TracerCanvas(self)
         layout.addWidget(self.canvas, 1)
 
-        self.dock = TracerDock()
+        self.dock = TracerDock(self)
         self._build_actions()
         self._wire_signals()
         self.refresh_catalog_selectors()
@@ -679,7 +679,7 @@ class TracerView(BaseView):
         self.canvas.display_solve_result(result)
         self.dock.update_solve_result(result)
         if result.success:
-            self.dock.tabs.setCurrentIndex(1)
+            self.dock.focus_fit_panel()
 
     def _on_engine_error(self, message: str) -> None:
         i18n = get_i18n()
