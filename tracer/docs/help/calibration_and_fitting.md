@@ -82,3 +82,4 @@ Configure default values persisted under `tracer` in `config.json`:
 - **Default Image Opacity (`%`)**
 - **Default Track Mode (`Analog` / `Digital`)**
 - **Default Flow Direction (`Forward` / `Reverse`)**
+- **Dashboard Widget (`Show widget on Dashboard`)**: Shows or hides the Tracer summary card on the ModuSlot Dashboard home screen with immediate live refresh.

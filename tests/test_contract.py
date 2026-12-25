@@ -185,6 +185,9 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
         # Trigger IconManager theme re-tint signal to verify refresh hook
         get_icon_manager().icons_updated.emit()
 
+        dashboard_events: list[bool] = []
+        event_bus.dashboard_changed.connect(lambda: dashboard_events.append(True))
+
         prefs_a = mod.get_preferences_widget(config_manager=cfg)
         prefs_b = mod.get_preferences_widget(config_manager=cfg)
         assert isinstance(prefs_a, QWidget)
@@ -195,9 +198,22 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
         assert cfg.get("tracer", "default_max_gap_mm") is not None
         assert cfg.get("tracer", "default_track_mode") == "analog"
         assert cfg.get("tracer", "default_flow_direction") == "forward"
+        assert len(dashboard_events) == 1
 
-        card = mod.get_dashboard_widget()
+        card = mod.get_dashboard_widget(config_manager=cfg)
         assert isinstance(card, QWidget)
+
+        # Hiding the dashboard widget via Preferences suppresses get_dashboard_widget()
+        prefs_a.dashboard_section.show_dashboard_checkbox.setChecked(False)
+        prefs_a.save_settings()
+        assert len(dashboard_events) == 2
+        assert mod.get_dashboard_widget(config_manager=cfg) is None
+
+        # Re-enabling restores the summary card immediately
+        prefs_a.dashboard_section.show_dashboard_checkbox.setChecked(True)
+        prefs_a.save_settings()
+        assert len(dashboard_events) == 3
+        assert isinstance(mod.get_dashboard_widget(config_manager=cfg), QWidget)
         assert isinstance(mod.get_default_config(), dict)
 
         menus = mod.get_menu_actions()

@@ -177,14 +177,23 @@ class TracerModule(BaseModule):
         config_manager: ConfigManager | None = None,
     ) -> QWidget:
         """Return a fresh preferences widget instance on every call."""
-        return TracerPreferencesWidget(config_manager=config_manager, parent=parent)
+        return TracerPreferencesWidget(
+            config_manager=config_manager,
+            event_bus=self._event_bus,
+            parent=parent,
+        )
 
     def get_default_config(self) -> dict[str, Any]:
         """Return default configuration values under ``tracer``."""
         return dict(DEFAULT_TRACER_CONFIG)
 
-    def get_dashboard_widget(self) -> QWidget | None:
-        """Return a Dashboard summary card showing completed import count."""
+    def get_dashboard_widget(
+        self,
+        config_manager: ConfigManager | None = None,
+    ) -> QWidget | None:
+        """Return a Dashboard summary card showing completed import count, if enabled."""
+        if not self.is_dashboard_widget_visible(config_manager=config_manager):
+            return None
         count = 0
         if isinstance(self._engine, TracerEngine):
             count = self._engine.history.count_imports()

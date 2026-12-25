@@ -6,6 +6,8 @@ from typing import Any
 
 from moduslot.core.config import ConfigManager, get_config_manager
 from moduslot.core.i18n import get_i18n
+from moduslot.services.event_bus import EventBus
+from moduslot.ui.preferences.dashboard_section import DashboardWidgetPreferencesSection
 from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
@@ -42,6 +44,7 @@ DEFAULT_TRACER_CONFIG: dict[str, Any] = {
     "default_image_opacity": 70,
     "default_track_mode": TRACK_MODE_ANALOG,
     "default_flow_direction": FLOW_DIRECTION_FORWARD,
+    "show_dashboard_widget": True,
 }
 
 _SEG_MODE_I18N: dict[str, tuple[str, str]] = {
@@ -69,11 +72,13 @@ class TracerPreferencesWidget(QWidget):
     def __init__(
         self,
         config_manager: ConfigManager | None = None,
+        event_bus: EventBus | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("TracerPreferencesWidget")
         self._config_manager = config_manager
+        self._event_bus = event_bus
         i18n = get_i18n()
 
         layout = QVBoxLayout(self)
@@ -154,6 +159,14 @@ class TracerPreferencesWidget(QWidget):
         )
 
         layout.addLayout(form)
+
+        self.dashboard_section = DashboardWidgetPreferencesSection(
+            "tracer",
+            config_manager=config_manager,
+            event_bus=event_bus,
+            parent=self,
+        )
+        layout.addWidget(self.dashboard_section)
         layout.addStretch(1)
 
     def _cfg(self) -> ConfigManager:
@@ -168,3 +181,4 @@ class TracerPreferencesWidget(QWidget):
         cfg.set("tracer", "default_image_opacity", int(self.opacity_spin.value()))
         cfg.set("tracer", "default_track_mode", str(self.track_mode_combo.currentData()))
         cfg.set("tracer", "default_flow_direction", str(self.flow_direction_combo.currentData()))
+        self.dashboard_section.save_settings()
