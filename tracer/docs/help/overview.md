@@ -19,9 +19,10 @@ The **Tracer** (`tracer`) converts overhead slot car track images—both downloa
 | **Open Image...** | `Ctrl+O` | Loads an overhead track image (`PNG`, `JPG`, `BMP`, `WebP`) onto the canvas. |
 | **Pan** | Drag / Mouse Wheel | Pans and zooms the canvas to inspect the track image and overlays. |
 | **Perspective** | Click 4 corners | Defines a 4-corner quadrilateral to straighten angled table photos or crop out app sidebars/legends. |
-| **Ruler** | Click & drag | Draws a calibration line between two known landmarks; pair with **Ruler Length** in the dock to set exact `mm/px` scale. |
-| **Brush** | Click & drag (`[`/`]` or `Shift+Wheel`) | Paints missing track roadbed directly onto the live green mask overlay with a zoom-accurate green circle cursor. |
-| **Eraser** | Click & drag (`[`/`]` or `Shift+Wheel`) | Erases shadows, cars, clutter, or sidebars from the live green mask overlay with a zoom-accurate red circle cursor. |
+| **Ruler** | Click & drag (`Ctrl` snaps 15°) | Draws a persistent calibration line with a hovering distance label; hold **`Ctrl`** to snap to 15° increments. Click the ruler to select it, adjust **Ruler Length** in the dock, or press **`Delete`** to remove it. |
+| **Clear Ruler** | Click / `Edit → Clear Ruler` | Removes the active reference ruler line from the canvas. |
+| **Brush** | Click & drag / `Shift+Click` (`+Ctrl` 15°) | Paints missing track roadbed onto the live green mask overlay. Hold **`Shift`** to preview and click a straight brush-width line from the last point; add **`Ctrl`** to snap to 15° angles. Resize with `[`/`]` or `Shift+Wheel`. |
+| **Eraser** | Click & drag / `Shift+Click` (`+Ctrl` 15°) | Erases shadows, cars, or clutter from the mask overlay. Supports **`Shift+Click`** straight-line erasing and **`Shift+Ctrl`** 15° angle snapping, plus `[`/`]` or `Shift+Wheel` resizing. |
 | **Edit Line** | Drag / Right-click / Click crossing | Smoothly sculpts the extracted centerline with Gaussian soft-drag falloff, pins anchors (Right-click), flips crossing Over/Under (click crossing circle), or pins Powerbase (`Alt+Click`). |
 | **Powerbase** | Left-click / Right-click / `F` | Left-click snaps and locks the single **`PB`** Powerbase marker onto the track; Right-click or press **`F`** to flip its protruding control box to the opposite side. |
 | **Mask** | Toggle | Shows or hides the semi-transparent green segmentation mask overlay. |
@@ -37,7 +38,7 @@ The **Tracer** (`tracer`) converts overhead slot car track images—both downloa
 ## Menus & Keyboard Shortcuts
 
 - **File**: **Open Image...** (`Ctrl+O`), **Save Track JSON...** (`Ctrl+S`)
-- **Edit**: **Undo Brush** (`Ctrl+Z`) and **Redo Brush** (`Ctrl+Y` or `Ctrl+Shift+Z`) — covers both Brush/Eraser strokes and Edit Line sculpting (drag, straighten, smooth).
+- **Edit**: **Undo Brush** (`Ctrl+Z`), **Redo Brush** (`Ctrl+Y` or `Ctrl+Shift+Z`), and **Clear Ruler**.
 - **Tools**: **Extract Track**, **Fit Parts**, **Send to Track Designer**
 - **Canvas Shortcuts**:
   - **`[` / `]`** or **`Shift + Mouse Wheel`**: Resize **Brush/Eraser** radius (in Brush/Eraser mode) or **Line Drag Radius** (in Edit Line mode).

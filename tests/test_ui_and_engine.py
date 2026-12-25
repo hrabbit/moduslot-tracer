@@ -22,6 +22,7 @@ from tracer.canvas import (
     TOOL_PERSPECTIVE,
     TOOL_POWERBASE,
     TOOL_RULER,
+    snap_point_to_angle_step,
 )
 from tracer.engine import TracerEngine
 from tracer.models import PerspectiveQuad, SolveResult
@@ -408,3 +409,216 @@ def test_engine_memory_array_and_error_guards(tmp_path: Path) -> None:
     assert eng.track_mode == "analog"
     assert eng.flow_direction == "forward"
     eng.teardown()
+
+
+def test_brush_and_eraser_shift_ctrl_straight_lines(qtbot) -> None:
+    """Brush and Eraser support Shift+Click straight lines, live previews, and Ctrl 15° snap."""
+    import math
+
+    # Unit check on 15° angle snapping helper
+    sx, sy = snap_point_to_angle_step(0.0, 0.0, 100.0, 12.0, 15.0)
+    assert abs(math.degrees(math.atan2(sy, sx)) - 0.0) < 1e-6
+    sx2, sy2 = snap_point_to_angle_step(0.0, 0.0, 100.0, 30.0, 15.0)
+    assert abs(math.degrees(math.atan2(sy2, sx2)) - 15.0) < 1e-6
+
+    engine = TracerEngine()
+    view = TracerView(engine=engine)
+    qtbot.addWidget(view)
+    view.resize(400, 300)
+    view.show()
+
+    engine.load_image_array(_make_oval_image(width=320, height=200), label="line.png")
+    view.canvas.set_background_image(engine.raw_bgr)
+    view.canvas.set_brush_radius(6)
+
+    def _scene_mouse(
+        ev_type: QEvent.Type,
+        sx_pt: float,
+        sy_pt: float,
+        btn: Qt.MouseButton,
+        mods: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,
+    ) -> QMouseEvent:
+        vp = view.canvas.mapFromScene(QPointF(sx_pt, sy_pt))
+        buttons = btn if ev_type != QEvent.Type.MouseButtonRelease else Qt.MouseButton.NoButton
+        return QMouseEvent(ev_type, QPointF(vp), btn, buttons, mods)
+
+    try:
+        # Brush: click anchor at (40, 100), Shift+Ctrl hover preview, then Shift+Ctrl+Click
+        view.canvas.set_tool_mode(TOOL_BRUSH)
+        view.canvas.mousePressEvent(
+            _scene_mouse(QEvent.Type.MouseButtonPress, 40.0, 100.0, Qt.MouseButton.LeftButton)
+        )
+        view.canvas.mouseReleaseEvent(
+            _scene_mouse(QEvent.Type.MouseButtonRelease, 40.0, 100.0, Qt.MouseButton.LeftButton)
+        )
+
+        # Hover with Shift+Ctrl at ~5° angle -> snaps to 0° (horizontal line y=100)
+        shift_ctrl = Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier
+        view.canvas.mouseMoveEvent(
+            _scene_mouse(QEvent.Type.MouseMove, 140.0, 108.0, Qt.MouseButton.NoButton, shift_ctrl)
+        )
+        assert view.canvas._brush_preview_band is not None
+        assert view.canvas._brush_preview_band.isVisible() is True
+        assert view.canvas._brush_preview_center is not None
+        assert view.canvas._brush_preview_center.isVisible() is True
+        assert abs(view.canvas._brush_preview_center.line().y2() - 100.0) < 1.5
+
+        # Key release Shift hides preview immediately
+        view.canvas.keyReleaseEvent(
+            QKeyEvent(QEvent.Type.KeyRelease, Qt.Key.Key_Shift, Qt.KeyboardModifier.NoModifier)
+        )
+        assert view.canvas._brush_preview_band.isVisible() is False
+
+        # Key press Shift+Ctrl restores preview
+        view.canvas.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Shift, shift_ctrl))
+        assert view.canvas._brush_preview_band.isVisible() is True
+
+        # Shift+Ctrl+Click draws straight horizontal brush line from (40, 100) to (~140, 100)
+        view.canvas.mousePressEvent(
+            _scene_mouse(
+                QEvent.Type.MouseButtonPress,
+                140.0,
+                108.0,
+                Qt.MouseButton.LeftButton,
+                shift_ctrl,
+            )
+        )
+        assert view.canvas._display_mask is not None
+        assert int(view.canvas._display_mask[100, 90]) == 255
+        assert engine._add_mask is not None
+        assert int(engine._add_mask[100, 90]) == 255
+
+        # Eraser: click anchor at (40, 100), then Shift+Click to (140, 100) erases the line
+        view.canvas.set_tool_mode(TOOL_ERASER)
+        view.canvas.mousePressEvent(
+            _scene_mouse(QEvent.Type.MouseButtonPress, 40.0, 100.0, Qt.MouseButton.LeftButton)
+        )
+        view.canvas.mouseReleaseEvent(
+            _scene_mouse(QEvent.Type.MouseButtonRelease, 40.0, 100.0, Qt.MouseButton.LeftButton)
+        )
+        view.canvas.mousePressEvent(
+            _scene_mouse(
+                QEvent.Type.MouseButtonPress,
+                140.0,
+                100.0,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.ShiftModifier,
+            )
+        )
+        assert int(view.canvas._display_mask[100, 90]) == 0
+        assert engine._erase_mask is not None
+        assert int(engine._erase_mask[100, 90]) == 255
+    finally:
+        engine.teardown()
+
+
+def test_ruler_snap_hover_select_delete_and_visibility(qtbot) -> None:
+    """Ruler supports Ctrl 15° snap, hovering distance, select/Delete, Clear Ruler, and hiding."""
+    engine = TracerEngine()
+    view = TracerView(engine=engine)
+    qtbot.addWidget(view)
+    view.resize(400, 300)
+    view.show()
+
+    engine.load_image_array(_make_oval_image(width=320, height=200), label="ruler.png")
+    view.canvas.set_background_image(engine.raw_bgr)
+    engine.extract_sync()
+
+    def _scene_mouse(
+        ev_type: QEvent.Type,
+        sx_pt: float,
+        sy_pt: float,
+        btn: Qt.MouseButton,
+        mods: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier,
+    ) -> QMouseEvent:
+        vp = view.canvas.mapFromScene(QPointF(sx_pt, sy_pt))
+        buttons = btn if ev_type != QEvent.Type.MouseButtonRelease else Qt.MouseButton.NoButton
+        return QMouseEvent(ev_type, QPointF(vp), btn, buttons, mods)
+
+    try:
+        # Ruler Length row is hidden when Auto Track Width is active
+        assert view.dock.lbl_ruler_length.isHidden() is True
+        assert view.dock.ruler_row_widget.isHidden() is True
+        assert view.action_clear_ruler.isEnabled() is False
+
+        # Switching Calibration dropdown to Reference Ruler reveals Ruler Length row
+        idx_ruler = view.dock.cal_mode_combo.findData("ruler")
+        view.dock.cal_mode_combo.setCurrentIndex(idx_ruler)
+        assert view.dock.lbl_ruler_length.isHidden() is False
+        assert view.dock.ruler_row_widget.isHidden() is False
+
+        # Switching back to Auto Track Width hides Ruler Length row
+        idx_auto = view.dock.cal_mode_combo.findData("auto_width")
+        view.dock.cal_mode_combo.setCurrentIndex(idx_auto)
+        assert view.dock.lbl_ruler_length.isHidden() is True
+        assert view.dock.ruler_row_widget.isHidden() is True
+
+        # Draw a ruler with Ctrl held (~4° off horizontal -> snaps to 0°)
+        view.canvas.set_tool_mode(TOOL_RULER)
+        view.canvas.mousePressEvent(
+            _scene_mouse(QEvent.Type.MouseButtonPress, 50.0, 80.0, Qt.MouseButton.LeftButton)
+        )
+        view.canvas.mouseMoveEvent(
+            _scene_mouse(
+                QEvent.Type.MouseMove,
+                150.0,
+                87.0,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.ControlModifier,
+            )
+        )
+        view.canvas.mouseReleaseEvent(
+            _scene_mouse(
+                QEvent.Type.MouseButtonRelease,
+                150.0,
+                87.0,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.ControlModifier,
+            )
+        )
+
+        assert view.canvas.has_ruler is True
+        assert view.canvas.ruler_selected is True
+        assert view.action_clear_ruler.isEnabled() is True
+        assert view.dock.lbl_ruler_length.isHidden() is False
+        assert engine.calibration.ruler_p1 is not None
+        assert engine.calibration.ruler_p2 is not None
+        # Snapped horizontally (y2 == y1 == 80)
+        assert abs(engine.calibration.ruler_p2[1] - engine.calibration.ruler_p1[1]) < 2.0
+
+        # Adjusting Ruler Length spinbox updates extracted mm_per_px live
+        old_scale = engine.extracted.mm_per_px
+        view.dock.ruler_len_spin.setValue(500.0)
+        assert engine.extracted.mm_per_px != old_scale
+
+        # Switch to Pan, click away to deselect, click on ruler to re-select, press Delete
+        view.canvas.set_tool_mode(TOOL_PAN)
+        view.canvas.mousePressEvent(
+            _scene_mouse(QEvent.Type.MouseButtonPress, 10.0, 10.0, Qt.MouseButton.LeftButton)
+        )
+        assert view.canvas.ruler_selected is False
+        view.canvas.mousePressEvent(
+            _scene_mouse(QEvent.Type.MouseButtonPress, 100.0, 80.0, Qt.MouseButton.LeftButton)
+        )
+        assert view.canvas.ruler_selected is True
+        view.canvas.keyPressEvent(
+            QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Delete, Qt.KeyboardModifier.NoModifier)
+        )
+        assert view.canvas.has_ruler is False
+        assert view.action_clear_ruler.isEnabled() is False
+        assert engine.calibration.ruler_p1 is None
+
+        # Draw again and clear via toolbar/menu Clear Ruler action
+        view.canvas.set_tool_mode(TOOL_RULER)
+        view.canvas.mousePressEvent(
+            _scene_mouse(QEvent.Type.MouseButtonPress, 40.0, 60.0, Qt.MouseButton.LeftButton)
+        )
+        view.canvas.mouseReleaseEvent(
+            _scene_mouse(QEvent.Type.MouseButtonRelease, 120.0, 60.0, Qt.MouseButton.LeftButton)
+        )
+        assert view.canvas.has_ruler is True
+        view.action_clear_ruler.trigger()
+        assert view.canvas.has_ruler is False
+        assert view.action_clear_ruler.isEnabled() is False
+    finally:
+        engine.teardown()

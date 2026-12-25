@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QGraphicsPathItem,
     QGraphicsPixmapItem,
     QGraphicsPolygonItem,
+    QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsSimpleTextItem,
     QGraphicsView,
@@ -99,13 +100,51 @@ def _local_turn_radius_mm(
     return (a * b * c) / (2.0 * area2)
 
 
+def snap_point_to_angle_step(
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    step_deg: float = 15.0,
+) -> tuple[float, float]:
+    """Snap ``(x1, y1)`` relative to ``(x0, y0)`` onto the nearest ``step_deg`` ray."""
+    dx = x1 - x0
+    dy = y1 - y0
+    dist = math.hypot(dx, dy)
+    if dist < 1e-6 or step_deg <= 0.0:
+        return (x1, y1)
+    angle_deg = math.degrees(math.atan2(dy, dx))
+    snapped_rad = math.radians(round(angle_deg / step_deg) * step_deg)
+    return (x0 + dist * math.cos(snapped_rad), y0 + dist * math.sin(snapped_rad))
+
+
+def _point_to_segment_dist(
+    px: float,
+    py: float,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+) -> float:
+    """Compute Euclidean distance from ``(px, py)`` to segment ``(x0, y0)-(x1, y1)``."""
+    dx, dy = x1 - x0, y1 - y0
+    seg_len2 = dx * dx + dy * dy
+    if seg_len2 < 1e-9:
+        return math.hypot(px - x0, py - y0)
+    t = max(0.0, min(1.0, ((px - x0) * dx + (py - y0) * dy) / seg_len2))
+    return math.hypot(px - (x0 + t * dx), py - (y0 + t * dy))
+
+
 class TracerCanvas(QGraphicsView):
     """Layered interactive canvas rendering overhead image, mask, centerline, and fitted parts."""
 
     perspective_quad_changed = Signal(object)
     ruler_measured = Signal(float, float, float, float)
+    ruler_cleared = Signal()
+    ruler_selection_changed = Signal(bool)
     brush_stroke_started = Signal()
     brush_applied = Signal(float, float, int, bool)
+    brush_line_applied = Signal(float, float, float, float, int, bool)
     centerline_stroke_started = Signal()
     centerline_edited = Signal(list)
     crossing_flip_requested = Signal(int)
@@ -137,13 +176,20 @@ class TracerCanvas(QGraphicsView):
         self._centerline_group: QGraphicsItemGroup | None = None
         self._fitted_group: QGraphicsItemGroup | None = None
         self._quad_group: QGraphicsItemGroup | None = None
-        self._ruler_item: QGraphicsLineItem | None = None
+        self._ruler_group: QGraphicsItemGroup | None = None
         self._brush_cursor_item: QGraphicsEllipseItem | None = None
+        self._brush_preview_band: QGraphicsLineItem | None = None
+        self._brush_preview_center: QGraphicsLineItem | None = None
 
         self._quad_points: list[tuple[float, float]] = []
         self._ruler_start: tuple[float, float] | None = None
+        self._ruler_points: tuple[tuple[float, float], tuple[float, float]] | None = None
+        self._ruler_selected: bool = False
+        self._ruler_display_label: str = ""
         self._painting: bool = False
         self._last_brush_pt: tuple[float, float] | None = None
+        self._brush_anchor_pt: tuple[float, float] | None = None
+        self._last_cursor_scene_pt: tuple[float, float] | None = None
         self._display_mask: np.ndarray | None = None
         self._centerline_pts: list[tuple[float, float]] = []
         self._pinned_indices: list[int] = []
@@ -237,6 +283,8 @@ class TracerCanvas(QGraphicsView):
         if mode == TOOL_PERSPECTIVE:
             self._quad_points.clear()
             self._redraw_quad()
+        if mode not in {TOOL_BRUSH, TOOL_ERASER}:
+            self._hide_brush_line_preview()
 
     def set_brush_radius(self, radius_px: int) -> None:
         clamped = max(2, min(80, int(radius_px)))
@@ -295,6 +343,186 @@ class TracerCanvas(QGraphicsView):
     def _hide_brush_cursor(self) -> None:
         if self._brush_cursor_item is not None and shiboken6.isValid(self._brush_cursor_item):
             self._brush_cursor_item.setVisible(False)
+        self._hide_brush_line_preview()
+
+    def _hide_brush_line_preview(self) -> None:
+        if self._brush_preview_band is not None and shiboken6.isValid(self._brush_preview_band):
+            self._brush_preview_band.setVisible(False)
+        if self._brush_preview_center is not None and shiboken6.isValid(self._brush_preview_center):
+            self._brush_preview_center.setVisible(False)
+
+    def _update_brush_line_preview(
+        self,
+        x: float,
+        y: float,
+        modifiers: Qt.KeyboardModifier,
+    ) -> tuple[float, float]:
+        """Show/update the Shift straight-line preview for Brush/Eraser; return target point."""
+        if (
+            self._tool_mode not in {TOOL_BRUSH, TOOL_ERASER}
+            or self._brush_anchor_pt is None
+            or not bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        ):
+            self._hide_brush_line_preview()
+            return (x, y)
+
+        ax, ay = self._brush_anchor_pt
+        tx, ty = (
+            snap_point_to_angle_step(ax, ay, x, y, 15.0)
+            if bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+            else (x, y)
+        )
+
+        is_erase = self._tool_mode == TOOL_ERASER
+        band_color = QColor(239, 68, 68, 95) if is_erase else QColor(34, 197, 94, 95)
+        center_color = QColor(239, 68, 68, 220) if is_erase else QColor(34, 197, 94, 220)
+
+        band_pen = QPen(band_color, float(max(2, self._brush_radius_px) * 2))
+        band_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        center_pen = QPen(center_color, 1.8, Qt.PenStyle.DashLine)
+        center_pen.setCosmetic(True)
+
+        if self._brush_preview_band is None or not shiboken6.isValid(self._brush_preview_band):
+            self._brush_preview_band = self._scene.addLine(ax, ay, tx, ty, band_pen)
+            self._brush_preview_band.setZValue(55)
+        else:
+            self._brush_preview_band.setPen(band_pen)
+            self._brush_preview_band.setLine(ax, ay, tx, ty)
+        self._brush_preview_band.setVisible(True)
+
+        if self._brush_preview_center is None or not shiboken6.isValid(self._brush_preview_center):
+            self._brush_preview_center = self._scene.addLine(ax, ay, tx, ty, center_pen)
+            self._brush_preview_center.setZValue(56)
+        else:
+            self._brush_preview_center.setPen(center_pen)
+            self._brush_preview_center.setLine(ax, ay, tx, ty)
+        self._brush_preview_center.setVisible(True)
+        return (tx, ty)
+
+    @property
+    def has_ruler(self) -> bool:
+        """Return True when a reference ruler line is present on the canvas."""
+        return self._ruler_points is not None
+
+    @property
+    def ruler_selected(self) -> bool:
+        """Return True when the persistent reference ruler is currently selected."""
+        return self._ruler_selected and self._ruler_points is not None
+
+    def set_ruler_display_label(self, label: str) -> None:
+        """Update the calibrated reference distance shown on the hovering ruler badge."""
+        self._ruler_display_label = label.strip()
+        if self._ruler_points is not None:
+            self._redraw_ruler(
+                self._ruler_points[0],
+                self._ruler_points[1],
+                dragging=False,
+            )
+
+    def set_ruler_selected(self, selected: bool) -> None:
+        """Select or deselect the persistent reference ruler."""
+        new_state = bool(selected) and self._ruler_points is not None
+        if new_state != self._ruler_selected:
+            self._ruler_selected = new_state
+            self.ruler_selection_changed.emit(new_state)
+            if self._ruler_points is not None:
+                self._redraw_ruler(
+                    self._ruler_points[0],
+                    self._ruler_points[1],
+                    dragging=False,
+                )
+
+    def clear_ruler(self) -> None:
+        """Remove the reference ruler overlay and notify listeners."""
+        had_ruler = self._ruler_points is not None or self._ruler_start is not None
+        was_selected = self._ruler_selected
+        self._ruler_start = None
+        self._ruler_points = None
+        self._ruler_selected = False
+        self._safe_remove_item(self._ruler_group)
+        self._ruler_group = None
+        if was_selected:
+            self.ruler_selection_changed.emit(False)
+        if had_ruler:
+            self.ruler_cleared.emit()
+
+    def _redraw_ruler(
+        self,
+        p0: tuple[float, float],
+        p1: tuple[float, float],
+        *,
+        dragging: bool,
+    ) -> None:
+        """Render the reference ruler line, endpoints, selection halo, and hovering distance."""
+        self._safe_remove_item(self._ruler_group)
+        self._ruler_group = None
+
+        x0, y0 = p0
+        x1, y1 = p1
+        dist_px = math.hypot(x1 - x0, y1 - y0)
+
+        group = QGraphicsItemGroup()
+        group.setZValue(48)
+
+        # Selection halo behind the main ruler line
+        if self._ruler_selected and not dragging:
+            halo_pen = QPen(QColor(56, 189, 248, 150), 7.0)
+            halo_pen.setCosmetic(True)
+            halo_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            halo = QGraphicsLineItem(x0, y0, x1, y1)
+            halo.setPen(halo_pen)
+            group.addToGroup(halo)
+
+        line_color = (
+            QColor(56, 189, 248) if (self._ruler_selected and not dragging) else QColor(239, 68, 68)
+        )
+        line_style = Qt.PenStyle.DashLine if dragging else Qt.PenStyle.SolidLine
+        line_pen = QPen(line_color, 2.4, line_style)
+        line_pen.setCosmetic(True)
+        line_item = QGraphicsLineItem(x0, y0, x1, y1)
+        line_item.setPen(line_pen)
+        group.addToGroup(line_item)
+
+        # Endpoint markers
+        ep_pen = QPen(line_color, 1.8)
+        ep_pen.setCosmetic(True)
+        ep_brush = QBrush(QColor(255, 255, 255, 220))
+        for ex, ey in ((x0, y0), (x1, y1)):
+            dot = QGraphicsEllipseItem(ex - 4.0, ey - 4.0, 8.0, 8.0)
+            dot.setPen(ep_pen)
+            dot.setBrush(ep_brush)
+            group.addToGroup(dot)
+
+        # Hovering distance badge above midpoint
+        if self._ruler_display_label:
+            badge_text = f"{dist_px:.1f} px ({self._ruler_display_label})"
+        else:
+            badge_text = f"{dist_px:.1f} px"
+
+        mx = (x0 + x1) * 0.5
+        my = (y0 + y1) * 0.5
+        txt = QGraphicsSimpleTextItem(badge_text)
+        txt.setBrush(QBrush(QColor(255, 255, 255)))
+        bounds = txt.boundingRect()
+        pad_x, pad_y = 6.0, 3.0
+        bg_w = bounds.width() + pad_x * 2.0
+        bg_h = bounds.height() + pad_y * 2.0
+        bg = QGraphicsRectItem(
+            mx - bg_w * 0.5,
+            my - bg_h - 8.0,
+            bg_w,
+            bg_h,
+        )
+        bg_pen = QPen(line_color, 1.2)
+        bg_pen.setCosmetic(True)
+        bg.setPen(bg_pen)
+        bg.setBrush(QBrush(QColor(15, 23, 42, 215)))
+        txt.setPos(mx - bounds.width() * 0.5, my - bg_h - 8.0 + pad_y)
+        group.addToGroup(bg)
+        group.addToGroup(txt)
+
+        self._scene.addItem(group)
+        self._ruler_group = group
 
     def set_display_mask(self, mask: np.ndarray | None) -> None:
         """Replace the live display mask overlay (used by Undo/Redo and Clear Brush)."""
@@ -395,8 +623,10 @@ class TracerCanvas(QGraphicsView):
         self._centerline_group = None
         self._fitted_group = None
         self._quad_group = None
-        self._ruler_item = None
+        self._ruler_group = None
         self._brush_cursor_item = None
+        self._brush_preview_band = None
+        self._brush_preview_center = None
 
     def set_image_opacity(self, opacity: float) -> None:
         self._image_opacity = max(0.0, min(1.0, float(opacity)))
@@ -441,8 +671,12 @@ class TracerCanvas(QGraphicsView):
         self._powerbase_flipped = False
         self._display_mask = None
         self._last_brush_pt = None
+        self._brush_anchor_pt = None
         self._last_drag_pt = None
         self._last_extracted = None
+        self._ruler_start = None
+        self._ruler_points = None
+        self._ruler_selected = False
 
     def set_background_image(self, bgr: np.ndarray) -> None:
         """Display ``bgr`` as the base image layer and fit the viewport."""
@@ -483,7 +717,33 @@ class TracerCanvas(QGraphicsView):
         if extracted.powerbase_pos_px is not None:
             self._powerbase_pos_px = extracted.powerbase_pos_px
         self._redraw_centerline(extracted)
+        if self._ruler_points is not None:
+            self._redraw_ruler(self._ruler_points[0], self._ruler_points[1], dragging=False)
         self.zoom_to_fit()
+
+    def _paint_live_mask_line(
+        self,
+        x0: float,
+        y0: float,
+        x1: float,
+        y1: float,
+        radius_px: int,
+        *,
+        erase: bool,
+    ) -> None:
+        """Draw a straight brush/eraser segment of diameter ``2 * radius_px`` onto the live mask."""
+        if self._display_mask is None:
+            return
+        p0 = (int(round(x0)), int(round(y0)))
+        p1 = (int(round(x1)), int(round(y1)))
+        color = 0 if erase else 255
+        r = max(2, int(radius_px))
+        cv2.line(self._display_mask, p0, p1, color, thickness=r * 2)
+        cv2.circle(self._display_mask, p0, r, color, -1)
+        cv2.circle(self._display_mask, p1, r, color, -1)
+        if self._mask_item is not None and shiboken6.isValid(self._mask_item):
+            self._mask_item.setPixmap(mask_to_overlay_pixmap(self._display_mask))
+            self._mask_item.setVisible(self._show_mask)
 
     def _paint_live_mask(
         self,
@@ -764,7 +1024,48 @@ class TracerCanvas(QGraphicsView):
         if event.key() == Qt.Key.Key_F and self._tool_mode == TOOL_POWERBASE:
             self.powerbase_flip_requested.emit()
             return
+        if (
+            event.key() in {Qt.Key.Key_Delete, Qt.Key.Key_Backspace}
+            and self._ruler_points is not None
+            and self._ruler_selected
+        ):
+            self.clear_ruler()
+            return
+        if event.key() == Qt.Key.Key_Shift:
+            self._refresh_modifier_preview(event.modifiers() | Qt.KeyboardModifier.ShiftModifier)
+        elif event.key() == Qt.Key.Key_Control:
+            self._refresh_modifier_preview(event.modifiers() | Qt.KeyboardModifier.ControlModifier)
         super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event: QKeyEvent) -> None:
+        if event.key() == Qt.Key.Key_Shift:
+            self._refresh_modifier_preview(event.modifiers() & ~Qt.KeyboardModifier.ShiftModifier)
+        elif event.key() == Qt.Key.Key_Control:
+            self._refresh_modifier_preview(event.modifiers() & ~Qt.KeyboardModifier.ControlModifier)
+        super().keyReleaseEvent(event)
+
+    def _refresh_modifier_preview(self, modifiers: Qt.KeyboardModifier) -> None:
+        """Refresh active Shift/Ctrl line previews immediately on modifier press/release."""
+        if self._last_cursor_scene_pt is None:
+            return
+        cx, cy = self._last_cursor_scene_pt
+        if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER} and not self._painting:
+            tx, ty = self._update_brush_line_preview(cx, cy, modifiers)
+            self._move_tool_cursor(tx, ty)
+        elif self._tool_mode == TOOL_RULER and self._ruler_start is not None:
+            x0, y0 = self._ruler_start
+            tx, ty = (
+                snap_point_to_angle_step(x0, y0, cx, cy, 15.0)
+                if bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+                else (cx, cy)
+            )
+            self._redraw_ruler((x0, y0), (tx, ty), dragging=True)
+
+    def _hit_test_ruler(self, x: float, y: float, tolerance: float = 12.0) -> bool:
+        if self._ruler_points is None:
+            return False
+        (x0, y0), (x1, y1) = self._ruler_points
+        return _point_to_segment_dist(x, y, x0, y0, x1, y1) <= tolerance
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         pt = self.mapToScene(event.position().toPoint())
@@ -786,7 +1087,19 @@ class TracerCanvas(QGraphicsView):
                 self._redraw_centerline(self._last_extracted)
             return
 
-        if event.button() != Qt.MouseButton.LeftButton or self._tool_mode == TOOL_PAN:
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+
+        self._last_cursor_scene_pt = (x, y)
+
+        if self._tool_mode == TOOL_PAN:
+            if self._hit_test_ruler(x, y):
+                self.set_ruler_selected(True)
+                self.setFocus()
+                return
+            if self._ruler_selected:
+                self.set_ruler_selected(False)
             super().mousePressEvent(event)
             return
 
@@ -820,20 +1133,42 @@ class TracerCanvas(QGraphicsView):
             return
 
         if self._tool_mode == TOOL_RULER:
+            if self._hit_test_ruler(x, y):
+                self.set_ruler_selected(True)
+                self.setFocus()
+                return
+            self.set_ruler_selected(False)
             self._ruler_start = (x, y)
-            self._safe_remove_item(self._ruler_item)
-            self._ruler_item = None
-            pen = QPen(QColor(239, 68, 68), 2.0, Qt.PenStyle.DashLine)
-            pen.setCosmetic(True)
-            self._ruler_item = self._scene.addLine(x, y, x, y, pen)
-            self._ruler_item.setZValue(45)
+            self._redraw_ruler((x, y), (x, y), dragging=True)
             return
 
         if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER}:
+            erase = self._tool_mode == TOOL_ERASER
+            modifiers = event.modifiers()
+            if (
+                bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+                and self._brush_anchor_pt is not None
+            ):
+                ax, ay = self._brush_anchor_pt
+                tx, ty = (
+                    snap_point_to_angle_step(ax, ay, x, y, 15.0)
+                    if bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+                    else (x, y)
+                )
+                self.brush_stroke_started.emit()
+                self._paint_live_mask_line(ax, ay, tx, ty, self._brush_radius_px, erase=erase)
+                self.brush_line_applied.emit(ax, ay, tx, ty, self._brush_radius_px, erase)
+                self._brush_anchor_pt = (tx, ty)
+                self._last_brush_pt = None
+                self._move_tool_cursor(tx, ty)
+                self._hide_brush_line_preview()
+                return
+
             self.brush_stroke_started.emit()
             self._painting = True
             self._last_brush_pt = (x, y)
-            erase = self._tool_mode == TOOL_ERASER
+            self._brush_anchor_pt = (x, y)
+            self._hide_brush_line_preview()
             self._move_tool_cursor(x, y)
             self._paint_live_mask(x, y, self._brush_radius_px, erase=erase)
             self.brush_applied.emit(x, y, self._brush_radius_px, erase)
@@ -860,23 +1195,30 @@ class TracerCanvas(QGraphicsView):
 
         pt = self.mapToScene(event.position().toPoint())
         x, y = float(pt.x()), float(pt.y())
+        self._last_cursor_scene_pt = (x, y)
 
-        if (
-            self._tool_mode == TOOL_RULER
-            and self._ruler_start is not None
-            and self._ruler_item is not None
-            and shiboken6.isValid(self._ruler_item)
-        ):
-            self._ruler_item.setLine(self._ruler_start[0], self._ruler_start[1], x, y)
+        if self._tool_mode == TOOL_RULER and self._ruler_start is not None:
+            x0, y0 = self._ruler_start
+            tx, ty = (
+                snap_point_to_angle_step(x0, y0, x, y, 15.0)
+                if bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+                else (x, y)
+            )
+            self._redraw_ruler((x0, y0), (tx, ty), dragging=True)
             return
 
         if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER}:
-            self._move_tool_cursor(x, y)
             if self._painting:
+                self._hide_brush_line_preview()
+                self._move_tool_cursor(x, y)
                 erase = self._tool_mode == TOOL_ERASER
                 self._paint_live_mask(x, y, self._brush_radius_px, erase=erase)
                 self._last_brush_pt = (x, y)
+                self._brush_anchor_pt = (x, y)
                 self.brush_applied.emit(x, y, self._brush_radius_px, erase)
+            else:
+                tx, ty = self._update_brush_line_preview(x, y, event.modifiers())
+                self._move_tool_cursor(tx, ty)
             return
 
         if self._tool_mode == TOOL_CENTERLINE:
@@ -937,7 +1279,19 @@ class TracerCanvas(QGraphicsView):
         if self._tool_mode == TOOL_RULER and self._ruler_start is not None:
             x0, y0 = self._ruler_start
             self._ruler_start = None
-            self.ruler_measured.emit(x0, y0, x, y)
+            tx, ty = (
+                snap_point_to_angle_step(x0, y0, x, y, 15.0)
+                if bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+                else (x, y)
+            )
+            if math.hypot(tx - x0, ty - y0) < 2.0:
+                self.clear_ruler()
+                return
+            self._ruler_points = ((x0, y0), (tx, ty))
+            self._ruler_selected = True
+            self._redraw_ruler((x0, y0), (tx, ty), dragging=False)
+            self.ruler_selection_changed.emit(True)
+            self.ruler_measured.emit(x0, y0, tx, ty)
             return
 
         if self._tool_mode in {TOOL_BRUSH, TOOL_ERASER}:

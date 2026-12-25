@@ -123,6 +123,14 @@ class TracerDock(QObject):
             )
         return specs
 
+    def focus_calibrate_panel(self) -> None:
+        """Raise the Calibrate dock panel when mounted inside a tabified ``QDockWidget``."""
+        if not shiboken6.isValid(self.calibrate_panel):
+            return
+        parent = self.calibrate_panel.parentWidget()
+        if parent is not None and shiboken6.isValid(parent):
+            parent.raise_()
+
     def focus_fit_panel(self) -> None:
         """Raise the Fit & Export dock panel when mounted inside a tabified ``QDockWidget``."""
         if not shiboken6.isValid(self.fit_panel):
@@ -265,8 +273,10 @@ class TracerDock(QObject):
             self.cal_mode_combo,
         )
 
-        ruler_row = QHBoxLayout()
-        self.ruler_len_spin = QDoubleSpinBox(tab)
+        self.ruler_row_widget = QWidget(tab)
+        ruler_row = QHBoxLayout(self.ruler_row_widget)
+        ruler_row.setContentsMargins(0, 0, 0, 0)
+        self.ruler_len_spin = QDoubleSpinBox(self.ruler_row_widget)
         self.ruler_len_spin.setRange(10.0, 50000.0)
         self.ruler_len_spin.setValue(1000.0)
         self.ruler_len_spin.setToolTip(
@@ -279,7 +289,7 @@ class TracerDock(QObject):
             )
         )
         self.ruler_len_spin.valueChanged.connect(self._emit_calibration)
-        self.ruler_unit_combo = QComboBox(tab)
+        self.ruler_unit_combo = QComboBox(self.ruler_row_widget)
         self.ruler_unit_combo.addItem(i18n.t("tracer.unit.mm", default="mm"), 1.0)
         self.ruler_unit_combo.addItem(i18n.t("tracer.unit.cm", default="cm"), 10.0)
         self.ruler_unit_combo.addItem(i18n.t("tracer.unit.in", default="in"), 25.4)
@@ -292,7 +302,12 @@ class TracerDock(QObject):
         self.ruler_unit_combo.currentIndexChanged.connect(self._emit_calibration)
         ruler_row.addWidget(self.ruler_len_spin, 1)
         ruler_row.addWidget(self.ruler_unit_combo)
-        form.addRow(i18n.t("tracer.dock.ruler_length", default="Ruler Length:"), ruler_row)
+        self.lbl_ruler_length = QLabel(
+            i18n.t("tracer.dock.ruler_length", default="Ruler Length:"),
+            tab,
+        )
+        form.addRow(self.lbl_ruler_length, self.ruler_row_widget)
+        self.set_ruler_length_visible(False)
 
         layout.addLayout(form)
 
@@ -916,8 +931,23 @@ class TracerDock(QObject):
             int(self.morph_spin.value()),
         )
 
+    def set_ruler_length_visible(self, visible: bool) -> None:
+        """Show the Ruler Length controls only when Reference Ruler calibration is selected."""
+        flag = bool(visible)
+        self.lbl_ruler_length.setVisible(flag)
+        self.ruler_row_widget.setVisible(flag)
+
+    def format_ruler_length_text(self) -> str:
+        """Return a formatted string of the current Reference Ruler length and unit."""
+        val = float(self.ruler_len_spin.value())
+        unit = self.ruler_unit_combo.currentText()
+        if abs(val - round(val)) < 1e-6:
+            return f"{int(round(val))} {unit}"
+        return f"{val:.1f} {unit}"
+
     def _emit_calibration(self) -> None:
         mode = str(self.cal_mode_combo.currentData() or CAL_MODE_AUTO_WIDTH)
+        self.set_ruler_length_visible(mode == CAL_MODE_RULER)
         unit_mult = float(self.ruler_unit_combo.currentData() or 1.0)
         length_mm = float(self.ruler_len_spin.value()) * unit_mult
         self.calibration_changed.emit(mode, length_mm)

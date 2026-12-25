@@ -202,10 +202,21 @@ def test_lifecycle_and_contracts(qtbot, tmp_path: Path, monkeypatch) -> None:
 
         menus = mod.get_menu_actions()
         assert "File" in menus
+        assert "Edit" in menus
         assert "Tools" in menus
+        assert any(a.text() == "Clear Ruler" for a in menus["Edit"])
         assert isinstance(mod.get_status_bar_widgets(), list)
         assert mod.is_dirty() is False
         assert mod.prompt_save_dialog() is True
+
+        # Activating Tracer with no open track defaults focus to the Calibrate dock panel
+        raised_panels: list[str] = []
+        cal_parent = QWidget()
+        dock_panels[0].widget.setParent(cal_parent)
+        monkeypatch.setattr(cal_parent, "raise_", lambda: raised_panels.append("calibrate"))
+        mod.on_view_activated()
+        assert raised_panels == ["calibrate"]
+        dock_panels[0].widget.setParent(None)
 
         mod.deactivate()
         assert mod.get_engine() is None

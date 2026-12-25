@@ -23,8 +23,8 @@ The **Tracer** workspace provides three independent dockable panels (**1. Calibr
 ### Scale Calibration
 - **Calibration**:
   - **Auto Track Width**: Measures the median roadbed width in pixels via distance transform and maps it to the active Track System's nominal roadbed width (`mm`).
-  - **Reference Ruler**: Uses the line dragged with the **Ruler** toolbar tool divided by **Ruler Length** to compute exact `mm/px`.
-- **Ruler Length & Unit (`mm` / `cm` / `in`)**: Real-world distance represented by the Reference Ruler line.
+  - **Reference Ruler**: Uses the line dragged with the **Ruler** toolbar tool (hold **`Ctrl`** to snap in 15° steps) divided by **Ruler Length** to compute exact `mm/px`. The ruler stays visible with a hovering distance badge and can be clicked to select, fine-tuned via **Ruler Length**, or deleted with **`Delete`** / **Clear Ruler**.
+- **Ruler Length & Unit (`mm` / `cm` / `in`)**: Shown only when **Reference Ruler** calibration is selected; adjusts the real-world distance represented by the ruler line live.
 
 ### Extraction & Mask Touch-Up
 - **Status Summary**: Displays whether the extracted path is a closed loop or open path, point count, estimated roadbed width (`px`), calibrated scale (`mm/px`), and detected bridge crossings.

@@ -137,6 +137,11 @@ class TracerModule(BaseModule):
         if isinstance(self._view, TracerView):
             self._view.refresh_catalog_selectors()
 
+    def on_view_activated(self) -> None:
+        """Delegate activation to ``TracerView.on_activated()``."""
+        if isinstance(self._view, TracerView) and shiboken6.isValid(self._view):
+            self._view.on_activated()
+
     def deactivate(self) -> None:
         """Deactivate the module and release runtime resources."""
         self.teardown()

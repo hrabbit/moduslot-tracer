@@ -10,7 +10,7 @@ from moduslot.core.i18n import get_i18n
 from moduslot.modules.base import BaseEngine, BaseView
 from moduslot.services.event_bus import EventBus
 from moduslot.ui.icons import get_icon_manager
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QVBoxLayout, QWidget
 
@@ -53,6 +53,25 @@ class TracerView(BaseView):
         self._build_actions()
         self._wire_signals()
         self.refresh_catalog_selectors()
+
+    def on_activated(self) -> None:
+        """Default to the Calibrate panel when opening Tracer with no track already open."""
+        super().on_activated()
+        if (
+            isinstance(self._engine, TracerEngine)
+            and self._engine.raw_bgr is None
+            and self._engine.solve_result is None
+        ):
+            self.dock.focus_calibrate_panel()
+            QTimer.singleShot(0, self._focus_calibrate_if_empty)
+
+    def _focus_calibrate_if_empty(self) -> None:
+        if (
+            isinstance(self._engine, TracerEngine)
+            and self._engine.raw_bgr is None
+            and self._engine.solve_result is None
+        ):
+            self.dock.focus_calibrate_panel()
 
     @property
     def tracer_engine(self) -> TracerEngine:
@@ -201,15 +220,31 @@ class TracerView(BaseView):
             "tool_ruler",
             TOOL_RULER,
             tooltip_key="tracer.tool.ruler_tooltip",
-            default_tooltip="Drag between two known points to calibrate real-world scale",
+            default_tooltip=(
+                "Drag between two known points to calibrate scale "
+                "(hold Ctrl to snap to 15° increments; click ruler and press Delete to clear)"
+            ),
         )
+        self.action_clear_ruler = self._make_action(
+            "tracer.action.clear_ruler",
+            "Clear Ruler",
+            "close",
+            tooltip_key="tracer.action.clear_ruler_tooltip",
+            default_tooltip="Clear the active reference ruler line from the canvas",
+        )
+        self.action_clear_ruler.setEnabled(False)
+        self.action_clear_ruler.triggered.connect(self.clear_ruler)
+
         self.action_tool_brush = self._make_tool_action(
             "tracer.tool.brush",
             "Brush",
             "tool_draw",
             TOOL_BRUSH,
             tooltip_key="tracer.tool.brush_tooltip",
-            default_tooltip="Paint missing track surface onto the segmentation mask",
+            default_tooltip=(
+                "Paint missing track surface onto the mask "
+                "(Shift+Click for straight line, Shift+Ctrl+Click to snap to 15°)"
+            ),
         )
         self.action_tool_eraser = self._make_tool_action(
             "tracer.tool.eraser",
@@ -217,7 +252,10 @@ class TracerView(BaseView):
             "delete",
             TOOL_ERASER,
             tooltip_key="tracer.tool.eraser_tooltip",
-            default_tooltip="Erase shadows, clutter, or sidebars from the segmentation mask",
+            default_tooltip=(
+                "Erase clutter from the mask "
+                "(Shift+Click for straight line, Shift+Ctrl+Click to snap to 15°)"
+            ),
         )
         self.action_tool_centerline = self._make_tool_action(
             "tracer.tool.centerline",
@@ -341,8 +379,10 @@ class TracerView(BaseView):
 
         self.canvas.perspective_quad_changed.connect(self._on_perspective_quad_changed)
         self.canvas.ruler_measured.connect(self._on_ruler_measured)
+        self.canvas.ruler_cleared.connect(self._on_ruler_cleared)
         self.canvas.brush_stroke_started.connect(self._on_brush_stroke_started)
         self.canvas.brush_applied.connect(self._on_brush_applied)
+        self.canvas.brush_line_applied.connect(self._on_brush_line_applied)
         self.canvas.centerline_stroke_started.connect(self._on_centerline_stroke_started)
         self.canvas.centerline_edited.connect(self._on_centerline_edited)
         self.canvas.crossing_flip_requested.connect(self._on_crossing_flip_requested)
@@ -376,6 +416,7 @@ class TracerView(BaseView):
             self.action_tool_pan,
             self.action_tool_perspective,
             self.action_tool_ruler,
+            self.action_clear_ruler,
             self.action_tool_brush,
             self.action_tool_eraser,
             self.action_tool_centerline,
@@ -402,6 +443,7 @@ class TracerView(BaseView):
             i18n.t("tracer.menu.edit", default="Edit"): [
                 self.action_undo,
                 self.action_redo,
+                self.action_clear_ruler,
             ],
             i18n.t("tracer.menu.tools", default="Tools"): [
                 self.action_extract,
@@ -434,6 +476,8 @@ class TracerView(BaseView):
             return False
         if self._engine.raw_bgr is not None:
             self.canvas.set_background_image(self._engine.raw_bgr)
+        self._engine.clear_ruler()
+        self.action_clear_ruler.setEnabled(False)
         self.dock.lbl_extract_info.setText(
             i18n.t(
                 "tracer.dock.loaded_image",
@@ -507,6 +551,9 @@ class TracerView(BaseView):
         if isinstance(self._engine, TracerEngine):
             self._engine.calibration.mode = mode
             self._engine.calibration.ruler_length_mm = ruler_length_mm
+            self.canvas.set_ruler_display_label(self.dock.format_ruler_length_text())
+            if self._engine.update_ruler_scale() and self._engine.extracted is not None:
+                self.dock.update_extraction_summary(self._engine.extracted)
 
     def _on_perspective_quad_changed(self, quad: PerspectiveQuad) -> None:
         if isinstance(self._engine, TracerEngine):
@@ -652,10 +699,37 @@ class TracerView(BaseView):
             idx = self.dock.cal_mode_combo.findData("ruler")
             if idx >= 0:
                 self.dock.cal_mode_combo.setCurrentIndex(idx)
+            self.dock.set_ruler_length_visible(True)
+            self.action_clear_ruler.setEnabled(True)
+            self.canvas.set_ruler_display_label(self.dock.format_ruler_length_text())
+            if self._engine.update_ruler_scale() and self._engine.extracted is not None:
+                self.dock.update_extraction_summary(self._engine.extracted)
+
+    def clear_ruler(self) -> None:
+        """Clear the active reference ruler from both the canvas and engine calibration."""
+        self.canvas.clear_ruler()
+        self._on_ruler_cleared()
+
+    def _on_ruler_cleared(self) -> None:
+        if isinstance(self._engine, TracerEngine):
+            self._engine.clear_ruler()
+        self.action_clear_ruler.setEnabled(False)
 
     def _on_brush_applied(self, x: float, y: float, radius: int, erase: bool) -> None:
         if isinstance(self._engine, TracerEngine):
             self._engine.apply_brush_stroke(x, y, radius, erase=erase)
+
+    def _on_brush_line_applied(
+        self,
+        x0: float,
+        y0: float,
+        x1: float,
+        y1: float,
+        radius: int,
+        erase: bool,
+    ) -> None:
+        if isinstance(self._engine, TracerEngine):
+            self._engine.apply_brush_line(x0, y0, x1, y1, radius, erase=erase)
 
     def _on_centerline_edited(self, points_px: list[tuple[float, float]]) -> None:
         if isinstance(self._engine, TracerEngine):

@@ -328,6 +328,83 @@ class TracerEngine(BaseEngine):
             cv2.circle(self._erase_mask, center, r, 0, -1)
         self.set_dirty(True)
 
+    def apply_brush_line(
+        self,
+        x0_px: float,
+        y0_px: float,
+        x1_px: float,
+        y1_px: float,
+        radius_px: int,
+        *,
+        erase: bool = False,
+    ) -> None:
+        """Paint a straight brush/eraser line of diameter ``2 * radius_px`` onto touch-up masks."""
+        if self._extracted is not None:
+            h, w = self._extracted.rectified_bgr.shape[:2]
+        elif self._raw_bgr is not None:
+            h, w = self._raw_bgr.shape[:2]
+        else:
+            return
+        if self._add_mask is None or self._add_mask.shape != (h, w):
+            self._add_mask = np.zeros((h, w), dtype=np.uint8)
+        if self._erase_mask is None or self._erase_mask.shape != (h, w):
+            self._erase_mask = np.zeros((h, w), dtype=np.uint8)
+
+        import cv2
+
+        p0 = (int(round(x0_px)), int(round(y0_px)))
+        p1 = (int(round(x1_px)), int(round(y1_px)))
+        r = max(2, int(radius_px))
+        thickness = r * 2
+        if erase:
+            cv2.line(self._erase_mask, p0, p1, 255, thickness=thickness)
+            cv2.circle(self._erase_mask, p0, r, 255, -1)
+            cv2.circle(self._erase_mask, p1, r, 255, -1)
+            cv2.line(self._add_mask, p0, p1, 0, thickness=thickness)
+            cv2.circle(self._add_mask, p0, r, 0, -1)
+            cv2.circle(self._add_mask, p1, r, 0, -1)
+        else:
+            cv2.line(self._add_mask, p0, p1, 255, thickness=thickness)
+            cv2.circle(self._add_mask, p0, r, 255, -1)
+            cv2.circle(self._add_mask, p1, r, 255, -1)
+            cv2.line(self._erase_mask, p0, p1, 0, thickness=thickness)
+            cv2.circle(self._erase_mask, p0, r, 0, -1)
+            cv2.circle(self._erase_mask, p1, r, 0, -1)
+        self.set_dirty(True)
+
+    def clear_ruler(self) -> None:
+        """Clear saved reference ruler endpoints."""
+        self._calibration.ruler_p1 = None
+        self._calibration.ruler_p2 = None
+
+    def update_ruler_scale(self) -> bool:
+        """Recompute extracted ``mm_per_px`` & ``centerline_mm`` from the active reference ruler."""
+        if (
+            self._extracted is None
+            or self._calibration.mode != "ruler"
+            or self._calibration.ruler_p1 is None
+            or self._calibration.ruler_p2 is None
+        ):
+            return False
+        dx = self._calibration.ruler_p2[0] - self._calibration.ruler_p1[0]
+        dy = self._calibration.ruler_p2[1] - self._calibration.ruler_p1[1]
+        dist_px = float(np.hypot(dx, dy))
+        if dist_px < 1e-3 or self._calibration.ruler_length_mm <= 0.0:
+            return False
+        mm_per_px = self._calibration.ruler_length_mm / dist_px
+        self._extracted.mm_per_px = mm_per_px
+        pts = self._extracted.centerline_px
+        if pts:
+            cx = sum(p[0] for p in pts) / len(pts)
+            cy = sum(p[1] for p in pts) / len(pts)
+            self._extracted.centerline_mm = [
+                ((px - cx) * mm_per_px, (py - cy) * mm_per_px) for px, py in pts
+            ]
+            if self._manual_powerbase_px is not None:
+                self._apply_locked_powerbase(self._extracted)
+        self.set_dirty(True)
+        return True
+
     def can_undo_brush(self) -> bool:
         """Return True if an edit (brush or centerline) can be undone."""
         return len(self._undo_stack) > 0
