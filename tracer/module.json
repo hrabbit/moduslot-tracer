@@ -1,7 +1,7 @@
 {
   "id": "tracer",
   "name": "Tracer",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "api_version": "1.0.0",
   "description": "Convert overhead slot car track images and diagrams into ModuSlot catalog parts.",
   "author": "Third-Party Developer",

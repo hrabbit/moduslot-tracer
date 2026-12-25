@@ -1,6 +1,8 @@
 # ModuSlot Tracer (`tracer`)
 
-A third-party **ModuSlot** module (Module API `v1.0.0`) that traces overhead slot car track photos and diagrams into ModuSlot catalog parts, Track Designer layouts, and itemized Bills of Materials (BOM).
+A third-party **[ModuSlot](https://github.com/hrabbit/moduslot)** module (Module API `v1.0.0`) that traces overhead slot car track photos and diagrams into ModuSlot catalog parts, Track Designer layouts, and itemized Bills of Materials (BOM).
+
+> **Main Application**: Looking for the ModuSlot desktop workbench? Visit the main repository at [https://github.com/hrabbit/moduslot](https://github.com/hrabbit/moduslot).
 
 ## Features
 
@@ -17,7 +19,7 @@ A third-party **ModuSlot** module (Module API `v1.0.0`) that traces overhead slo
 
 ## Requirements
 
-- **ModuSlot** supporting Module API `v1.0.0` (Python `>= 3.11`, PySide6)
+- **[ModuSlot](https://github.com/hrabbit/moduslot)** supporting Module API `v1.0.0` (Python `>= 3.11`, PySide6)
 - **Peer ModuSlot Modules** (enabled):
   - `parts_manager` (`^1.0.0`)
   - `track_designer` (`^1.0.0`)

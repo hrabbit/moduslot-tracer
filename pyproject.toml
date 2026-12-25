@@ -1,6 +1,6 @@
 [project]
 name = "moduslot-tracer"
-version = "0.3.0"
+version = "0.3.1"
 description = "Tracer third-party ModuSlot module."
 license = {text = "GPL-3.0-or-later"}
 requires-python = ">=3.11"
